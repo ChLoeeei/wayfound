@@ -3,6 +3,7 @@ import { MapPin, Columns2, PanelRight } from 'lucide-react';
 import type { Itinerary } from '../types';
 import { monthName, useLang, useT } from '../i18n';
 import LanguageToggle from './LanguageToggle';
+import AccountMenu from './AccountMenu';
 import { useFeatures } from '../lib/appConfig';
 
 interface TopBarProps {
@@ -87,6 +88,7 @@ export default function TopBar({ itinerary, libraryOn, onToggleLibrary, panelOpe
           {t('topbar.agentPanel')}
         </button>
       )}
+      <AccountMenu />
     </header>
   );
 }

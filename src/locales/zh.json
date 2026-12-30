@@ -238,10 +238,6 @@
     "failed": "搜索失败"
   },
   "actions": {
-    "saveToCloud": "保存到云端",
-    "loginToSave": "登录后保存到云端",
-    "saved": "已保存！",
-    "saveFailed": "保存到云端失败。",
     "exportImage": "导出图片",
     "exportPdf": "导出 PDF",
     "exportFailed": "导出失败",
@@ -249,7 +245,6 @@
     "share": "创建分享链接",
     "shareCopied": "分享链接已复制",
     "shareFailed": "创建分享链接失败",
-    "logout": "退出登录 {email}",
     "generateFailed": "生成失败"
   },
   "undo": {
@@ -510,5 +505,72 @@
       "notXhs": "这段文字里没有小红书链接。"
     },
     "titleOnly": "小红书要登录才能看这篇笔记，所以只根据分享标题找了地点。想要完整内容请发截图。"
+  },
+  "account": {
+    "signIn": "登录",
+    "signUp": "注册",
+    "withGoogle": "用 Google 登录",
+    "googleNote": "中国大陆用不了 Google 登录，请用邮箱。",
+    "email": "邮箱",
+    "password": "密码（至少 8 位）",
+    "noAccount": "还没有账号？注册",
+    "haveAccount": "已有账号？登录",
+    "checkInbox": "请到邮箱确认账号，然后登录。",
+    "menu": "账号",
+    "myTrips": "我的行程",
+    "settings": "设置",
+    "signOut": "退出",
+    "backToPlanner": "返回规划",
+    "signInForTrips": "登录后行程会保存下来，换设备也能打开。",
+    "noTrips": "还没有行程。登录后规划的行程会出现在这里。",
+    "open": "打开",
+    "rename": "改名",
+    "saveName": "保存",
+    "copy": "复制",
+    "copySuffix": "（副本）",
+    "share": "分享",
+    "delete": "删除",
+    "confirmDeleteTrip": "删除“{name}”？删除后不能恢复。",
+    "preferences": "记住的偏好",
+    "exportTitle": "导出数据",
+    "exportHint": "行程、偏好和评分，打包成一个 JSON 文件。",
+    "exportButton": "下载 JSON",
+    "deleteTitle": "删除账号",
+    "deleteHint": "会删掉账号和它的行程、偏好、评分、日志。输入“{word}”确认。",
+    "deleteWord": "删除",
+    "deleteButton": "删除账号",
+    "signInToKeep": "登录后存进我的行程",
+    "inMyTrips": "已存进我的行程",
+    "saving": "正在保存…",
+    "saveFailed": "没能存进我的行程",
+    "moveTrips_one": "浏览器里有 {count} 份登录前的行程，要搬进账号吗？",
+    "moveTrips_other": "浏览器里有 {count} 份登录前的行程，要搬进账号吗？",
+    "moveYes": "搬进账号",
+    "moveNo": "先不用",
+    "errors": {
+      "wrongPassword": "邮箱或密码不对。",
+      "exists": "这个邮箱已经注册过，请直接登录。",
+      "weakPassword": "密码太短或太简单（至少 8 位）。",
+      "generic": "出错了：{error}",
+      "googleLater": "这份 Google 地图行程现在打不开，请稍后再试。",
+      "openFailed": "没能打开这份行程。"
+    }
+  },
+  "rating": {
+    "prompt": "这份行程怎么样？",
+    "stars_one": "{count} 星",
+    "stars_other": "{count} 星",
+    "thanks": "已收到，点这里修改",
+    "reasons": {
+      "too_rushed": "太赶",
+      "wrong_places": "地点不合适",
+      "bad_route": "路线绕",
+      "not_my_taste": "不符合偏好",
+      "other": "其他"
+    },
+    "commentPlaceholder": "说一句原因（选填）",
+    "consent": "允许用这次行程帮助改进 Wayfound（会去掉账号信息）",
+    "submit": "提交",
+    "failed": "评分没保存成功。"
   }
 }

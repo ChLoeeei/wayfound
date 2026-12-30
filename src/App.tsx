@@ -7,6 +7,9 @@ import AMapLoader from '@amap/amap-jsapi-loader';
 import { useHashRoute, matchRoute } from './hooks/useHashRoute';
 import { I18nProvider, useT } from './i18n';
 import { AppConfigProvider, useFeatures } from './lib/appConfig';
+import { AuthProvider } from './lib/auth';
+import MyTripsPage from './components/MyTripsPage';
+import SettingsPage from './components/SettingsPage';
 
 const AMAP_KEY = process.env.AMAP_API_KEY || '';
 const hasValidKey = Boolean(AMAP_KEY) && AMAP_KEY !== 'YOUR_API_KEY';
@@ -15,9 +18,11 @@ export default function App() {
   return (
     <I18nProvider>
       <AppConfigProvider>
-        <ErrorBoundary>
-          <Routes />
-        </ErrorBoundary>
+        <AuthProvider>
+          <ErrorBoundary>
+            <Routes />
+          </ErrorBoundary>
+        </AuthProvider>
       </AppConfigProvider>
     </I18nProvider>
   );
@@ -83,5 +88,8 @@ function Routes() {
   const shareMatch = matchRoute('share/:id', hash);
   if (shareMatch) return <SharedItineraryView shareId={shareMatch.id} />;
   if (matchRoute('compare', hash) && features.compareMode) return <ComparePage />;
-  return <ItineraryApp />;
+  if (matchRoute('trips', hash)) return <MyTripsPage />;
+  if (matchRoute('settings', hash)) return <SettingsPage />;
+  const tripMatch = matchRoute('trip/:id', hash);
+  return <ItineraryApp key={tripMatch?.id ?? 'home'} openTripId={tripMatch?.id} />;
 }

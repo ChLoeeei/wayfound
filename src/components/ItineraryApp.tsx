@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { MoreHorizontal, Loader2, Share2, Download, FileImage, Cloud, LogOut } from 'lucide-react';
+import { MoreHorizontal, Loader2, Share2, Download, FileImage, Cloud } from 'lucide-react';
 import { PlanningInput, ClarificationQuestion, Itinerary, Place, SlotPeriod } from '../types';
 import MapPane from './MapPane';
 import ItineraryPane from './ItineraryPane';
@@ -17,8 +17,13 @@ import { type ChatTurn, type EditPlan, type ReplanResponse, firstTargetDay, name
 import { downloadAsPng } from '../lib/export';
 import { candidateToPlace, readLink, readScreenshots, xhsErrorKey, type XhsCandidate, type XhsResult, type XhsState } from '../lib/xhs';
 import { apiErrorFrom, describeApiError } from '../lib/apiError';
-import { loginWithGoogle, logout, saveItinerary, shareItinerary, onAuthStateChanged } from '../supabase';
-import type { User } from '@supabase/supabase-js';
+import { shareItinerary } from '../supabase';
+import { authHeaders, useAuth } from '../lib/auth';
+import { hydrateIfNeeded, loadCloudTrip, localTrips, localTripsNotInAccount, moveLocalTripsToAccount, saveLocalTrip, upsertCloudTrip, withTripKey } from '../lib/trips';
+import { track } from '../lib/productEvents';
+import { isReturnVisit } from '../lib/anon';
+import RatingBar from './RatingBar';
+import { openSignIn } from './AccountMenu';
 import {
   loadMemory,
   emptyMemory,
@@ -57,7 +62,7 @@ export function saveLibraryOn(on: boolean): void {
  * agent panel (right, collapsed by default). Columns are flex items with a
  * basis, so at phone width they wrap into one stacked column.
  */
-export default function ItineraryApp() {
+export default function ItineraryApp({ openTripId }: { openTripId?: string } = {}) {
   const t = useT();
   const [lang] = useLang();
   const [stage, setStage] = useState<Stage>('idle');
@@ -72,7 +77,8 @@ export default function ItineraryApp() {
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [memory, setMemory] = useState<TravelMemory>(() => loadMemory());
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
-  const [user, setUser] = useState<User | null>(null);
+  const auth = useAuth();
+  const user = auth.user;
   const userId = user?.id ?? null;
   // Latest memory for async steps (extraction finishes after other updates).
   const memoryRef = useRef(memory);
@@ -82,8 +88,9 @@ export default function ItineraryApp() {
     setMemory(next);
     void persistMemory(userId, next);
   };
-  const [saving, setSaving] = useState(false);
-  const [savedSuccess, setSavedSuccess] = useState(false);
+  // Signed in: the trip is kept in "my trips" as it changes ('saving' / 'saved'); guests keep it in this browser.
+  const [cloudState, setCloudState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
+  const [movePrompt, setMovePrompt] = useState(0);
 
   const [panelOpen, setPanelOpen] = useState<boolean>(() => loadPanelOpen());
   const [panelTab, setPanelTab] = useState<AgentPanelTab>('lessons');
@@ -140,10 +147,68 @@ export default function ItineraryApp() {
   const [menuOpen, setMenuOpen] = useState(false);
   const itineraryPaneRef = useRef<HTMLDivElement>(null);
 
+  // Opening: a trip from "my trips" (#/trip/<id>), else the last trip kept in this browser (a refresh keeps it).
   useEffect(() => {
-    const unsub = onAuthStateChanged(u => setUser(u));
-    return unsub;
-  }, []);
+    if (isReturnVisit()) track('return_visit');
+    let alive = true;
+    (async () => {
+      try {
+        const kept = openTripId ? await loadCloudTrip(openTripId) : localTrips()[0]?.itinerary;
+        if (!kept || !alive) return;
+        const it = withTripKey(await hydrateIfNeeded(kept));
+        if (!alive) return;
+        sanitiseItinerary(it);
+        lastSavedRef.current = JSON.stringify({ ...it, id: undefined });
+        setItinerary(it);
+        setActiveDay(it.days[0]?.dayNumber ?? 1);
+        setStage('ready');
+        setFormOpen(false);
+      } catch (err: any) {
+        if (alive) setError(err?.code === 'google_unavailable' ? t('account.errors.googleLater') : t('account.errors.openFailed'));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTripId]);
+
+  // Keep the trip: this browser always (last 5); the account too when signed in, a moment after the last change.
+  const lastSavedRef = useRef('');
+  useEffect(() => {
+    if (!itinerary?.tripKey) return;
+    saveLocalTrip(itinerary);
+    if (!userId) return;
+    const snapshot = JSON.stringify({ ...itinerary, id: undefined });
+    if (snapshot === lastSavedRef.current && itinerary.id) return;
+    const timer = setTimeout(async () => {
+      setCloudState('saving');
+      try {
+        const id = await upsertCloudTrip(itinerary, userId);
+        lastSavedRef.current = snapshot;
+        if (!itinerary.id) setItinerary(prev => (prev && prev.tripKey === itinerary.tripKey ? { ...prev, id } : prev));
+        setCloudState('saved');
+      } catch (err) {
+        console.error('[trips] save to account failed', err);
+        setCloudState('failed');
+      }
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [itinerary, userId]);
+
+  // On sign-in: offer to move the trips kept in this browser into the account (once per account per tab).
+  useEffect(() => {
+    if (!userId) return;
+    const flag = `wayfound.moveAsked.${userId}`;
+    try {
+      if (window.sessionStorage.getItem(flag)) return;
+      window.sessionStorage.setItem(flag, '1');
+    } catch {
+      // ask anyway
+    }
+    const n = localTripsNotInAccount().filter(t => t.tripKey !== itineraryRef.current?.tripKey).length;
+    if (n > 0) setMovePrompt(n);
+  }, [userId]);
 
   // Memory follows the session: the account row when signed in (guest memory
   // migrates on the account's first login), localStorage otherwise.
@@ -195,8 +260,9 @@ export default function ItineraryApp() {
     setEditBusy(false); // a replan this supersedes no longer clears it itself
     setStage('generating');
     setError('');
-    setSavedSuccess(false);
+    setCloudState('idle');
     setItinerary(null);
+    track('generate_start');
     setSelectedPlaceId(null);
 
     try {
@@ -204,7 +270,7 @@ export default function ItineraryApp() {
       const memoryContext = buildMemoryPromptContext(memory, input.destination);
       const res = await fetch(`${process.env.API_BASE_URL}/api/generate-itinerary`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
         signal: request.signal,
         body: JSON.stringify({
           destination: input.destination,
@@ -229,10 +295,11 @@ export default function ItineraryApp() {
       if (request.signal.aborted) return;
       if (!res.ok) throw apiErrorFrom(res, data, t('actions.generateFailed'));
 
-      const it = data as Itinerary;
+      const it = withTripKey(data as Itinerary);
       ensurePlaceIds(it);
       sanitiseItinerary(it);
       setItinerary(it);
+      track('generate_done');
       setMessages([]);
       setHistory([]);
       setChangedPlaceIds([]);
@@ -245,6 +312,7 @@ export default function ItineraryApp() {
       void extractFromSession(input);
     } catch (err: any) {
       if (request.signal.aborted) return;
+      track('generate_failed');
       setError(describeApiError(err, t));
       setStage('idle');
     }
@@ -288,7 +356,7 @@ export default function ItineraryApp() {
     try {
       const res = await fetch(`${process.env.API_BASE_URL}/api/replan`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
         signal: request.signal,
         body: JSON.stringify({
           itinerary: current,
@@ -308,7 +376,8 @@ export default function ItineraryApp() {
         ensurePlaceIds(data.itinerary);
         sanitiseItinerary(data.itinerary);
         setHistory(h => pushHistory(h, current));
-        setItinerary(data.itinerary);
+        setItinerary({ ...data.itinerary, id: current.id, tripKey: current.tripKey });
+        track('edit');
         setChangedPlaceIds(data.changedPlaceIds);
         setSelectedPlaceId(data.changedPlaceIds[0] ?? null);
         const day = firstTargetDay(plan);
@@ -480,24 +549,6 @@ export default function ItineraryApp() {
     setMemoryNotice(null);
   };
 
-  const handleSaveToCloud = async () => {
-    if (!user) {
-      await loginWithGoogle();
-      return;
-    }
-    if (!itinerary) return;
-    setSaving(true);
-    try {
-      await saveItinerary(itinerary);
-      setSavedSuccess(true);
-      setTimeout(() => setSavedSuccess(false), 3000);
-    } catch {
-      setError(t('actions.saveFailed'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleExportPng = async () => {
     if (!itinerary) return;
     if (!itineraryPaneRef.current) {
@@ -514,6 +565,7 @@ export default function ItineraryApp() {
     try {
       if (!itineraryPaneRef.current) throw new Error(t('actions.exportNotMounted'));
       await downloadAsPng(itineraryPaneRef.current, itinerary.title);
+      track('export');
     } catch (e: any) {
       setError(e.message ?? t('actions.exportFailed'));
       console.error('[export] PNG failed:', e);
@@ -526,6 +578,7 @@ export default function ItineraryApp() {
   const handleExportPdf = () => {
     if (!itinerary) return;
     flushSync(() => setMenuOpen(false));
+    track('export');
     window.print();
   };
 
@@ -538,6 +591,7 @@ export default function ItineraryApp() {
       if (!id) throw new Error(t('actions.shareFailed'));
       const url = `${window.location.origin}${window.location.pathname}#/share/${id}`;
       setShareUrl(url);
+      track('share');
       try {
         await navigator.clipboard.writeText(url);
       } catch {
@@ -572,10 +626,16 @@ export default function ItineraryApp() {
       {/* Floats above the page: inside the scrolling plan column it was cut off at the column edge. */}
       <FloatingMenu anchorRef={moreButtonRef} open={menuOpen} onClose={closeMenu} width={240} className="p-1.5" testId="more-menu-list">
         <div className="flex flex-col" onClick={() => setMenuOpen(false)}>
-          <button type="button" onClick={handleSaveToCloud} disabled={saving} className={menuItem} data-testid="save-btn">
-            {saving ? <Loader2 size={16} className="animate-spin" /> : <Cloud size={16} />}
-            {user ? (savedSuccess ? t('actions.saved') : t('actions.saveToCloud')) : t('actions.loginToSave')}
-          </button>
+          {user ? (
+            <a href="#/trips" className={`${menuItem} no-underline !text-text-main`} data-testid="save-btn">
+              {cloudState === 'saving' ? <Loader2 size={16} className="animate-spin" /> : <Cloud size={16} />}
+              {cloudState === 'failed' ? t('account.saveFailed') : cloudState === 'saving' ? t('account.saving') : t('account.inMyTrips')}
+            </a>
+          ) : auth.available ? (
+            <button type="button" onClick={openSignIn} className={menuItem} data-testid="save-btn">
+              <Cloud size={16} /> {t('account.signInToKeep')}
+            </button>
+          ) : null}
           <button type="button" onClick={handleExportPng} disabled={exporting} className={menuItem} data-testid="export-png-btn">
             {exporting ? <Loader2 size={16} className="animate-spin" /> : <FileImage size={16} />}
             {t('actions.exportImage')}
@@ -588,11 +648,6 @@ export default function ItineraryApp() {
             {sharing ? <Loader2 size={16} className="animate-spin" /> : <Share2 size={16} />}
             {shareUrl ? t('actions.shareCopied') : t('actions.share')}
           </button>
-          {user && (
-            <button type="button" onClick={logout} className={`${menuItem} text-delete`}>
-              <LogOut size={16} /> {t('actions.logout', { email: user.email ?? '' })}
-            </button>
-          )}
         </div>
       </FloatingMenu>
     </div>
@@ -610,6 +665,26 @@ export default function ItineraryApp() {
         panelOpen={panelOpen}
         onTogglePanel={togglePanel}
       />
+
+      {movePrompt > 0 && userId && (
+        <div className="flex flex-wrap items-center gap-2 px-4 md:px-6 py-2.5 bg-accent-tint border-b border-accent-line text-[13px]" data-testid="move-trips-prompt">
+          <span>{t('account.moveTrips', { count: movePrompt })}</span>
+          <button
+            type="button"
+            className="min-h-[32px] px-3 rounded-lg bg-text-main text-white"
+            data-testid="move-trips-yes"
+            onClick={() => {
+              setMovePrompt(0);
+              void moveLocalTripsToAccount(userId).catch(err => console.error('[trips] move failed', err));
+            }}
+          >
+            {t('account.moveYes')}
+          </button>
+          <button type="button" className="min-h-[32px] px-3 rounded-lg border border-border-strong" onClick={() => setMovePrompt(0)} data-testid="move-trips-no">
+            {t('account.moveNo')}
+          </button>
+        </div>
+      )}
 
       <main
         className="w-full max-w-[1440px] mx-auto p-4 pb-28 md:p-6 md:pb-28 flex flex-wrap gap-4 items-stretch lg:pb-6 lg:flex-nowrap lg:flex-1 lg:min-h-0 print:block print:p-0"
@@ -700,6 +775,7 @@ export default function ItineraryApp() {
                 <p className="m-0 mt-1 text-[13px] text-text-muted">{t('itinerary.emptyHint')}</p>
               </div>
             )}
+            {itinerary && <RatingBar itinerary={itinerary} />}
             {shareUrl && (
               <p className="mt-3 text-[11px] text-text-muted break-all" data-testid="share-url-display">
                 {shareUrl}

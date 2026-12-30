@@ -192,7 +192,10 @@ export interface Day {
 }
 
 export interface Itinerary {
+  /** Row id in "my trips" (itineraries table) once saved to the account. */
   id?: string;
+  /** Stable id of this trip in this browser and in ratings (plan items 15, 39); set when first kept. */
+  tripKey?: string;
   userId?: string;
   title: string;
   summary?: string;

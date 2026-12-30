@@ -16,6 +16,7 @@ import { GoogleContentUnavailableError, ShareUnavailableError, hydrateGoogleTrip
 import { googlePhoto, wikiPhoto } from "./server/placePhotos";
 import { FlightSearchUnavailableError, searchFlights } from "./server/flights";
 import { MAX_SCREENSHOTS, runXhsPipeline, type UserCandidate } from "./server/xhs";
+import { AccountUnavailableError, RatingInputError, deleteAccount, loadRating, recordProductEvent, saveRating, userFromRequest } from "./server/accounts";
 import { XhsLinkError, cacheNote, cachedNote, fetchNoteImages, fetchNotePage, findXhsUrl, parseNotePage, shareTitleOf } from "./server/xhsLink";
 import { decodeImageDataUrl, stripMetadata as stripImageMetadata } from "./server/photo";
 import { GoogleQuotaError } from "./server/maps/google";
@@ -44,9 +45,10 @@ const REQUEST_ID_PATTERN = /^[a-f0-9-]{36}$/; // matches crypto.randomUUID()'s f
 const RUN_CONFIG: RunConfig = runConfigFromEnv();
 const FEATURES = featuresFor(RUN_CONFIG);
 
-function newRecorder(sink: EventSink | null, kind: "generate" | "replan", destination: string, mapProvider?: string): RunRecorder | undefined {
+function newRecorder(sink: EventSink | null, kind: "generate" | "replan", destination: string, mapProvider?: string, userId?: string | null): RunRecorder | undefined {
   // Google trips keep only place ids of map results in the log (Google terms).
-  return sink ? new RunRecorder(sink, { kind, config: RUN_CONFIG, destination, redactMapContent: mapProvider === "google" }) : undefined;
+  // The signed-in user's id tags the run, so deleting the account deletes its runs (plan item 19).
+  return sink ? new RunRecorder(sink, { kind, config: RUN_CONFIG, destination, redactMapContent: mapProvider === "google", userId: userId ?? null }) : undefined;
 }
 
 /** Aborted when the client goes away before the response is sent (item 8: a stale run stops and its late results are dropped). */
@@ -319,7 +321,7 @@ async function startServer() {
       // Decided by code before generation, never by the model; fixed for the trip's lifetime.
       const route = await chooseTripProvider(destination, { googleAllowed: FEATURES.googleMaps, peek: googlePeek });
       console.log(`[maps] ${destination} -> ${route.provider} (${route.method}: ${route.reason})`);
-      recorder = newRecorder(eventSink, "generate", destination, route.provider);
+      recorder = newRecorder(eventSink, "generate", destination, route.provider, (await userFromRequest(req.headers.authorization))?.id);
       if (recorder) requestId = recorder.runId;
       // One generation per visitor at a time; a superseded one is cancelled by the client and releases quickly.
       release = await usage.lockRun(clientIp(req), requestId);
@@ -447,7 +449,7 @@ async function startServer() {
       }
       // Trips saved before mapProvider existed get one now, the same way generation decides it.
       if (!isMapProviderId(body.itinerary.mapProvider)) body.itinerary.mapProvider = (await decideMapProvider(body.itinerary.destination ?? "")).provider;
-      const recorder = newRecorder(eventSink, "replan", body.itinerary.destination ?? "", body.itinerary.mapProvider);
+      const recorder = newRecorder(eventSink, "replan", body.itinerary.destination ?? "", body.itinerary.mapProvider, (await userFromRequest(req.headers.authorization))?.id);
       const requestId = recorder?.runId ?? randomUUID();
       const result = await replanItinerary(
         {
@@ -605,6 +607,52 @@ async function startServer() {
       if (error instanceof GoogleQuotaError) return res.json({ photo: null, reason: "quota" });
       console.error("[photos] google photo failed:", error?.message ?? error);
       res.json({ photo: null });
+    }
+  });
+
+  // Ratings (plan item 39): no account needed; one per trip per rater, changeable.
+  app.post("/api/rating", limited(1), async (req, res) => {
+    try {
+      const user = await userFromRequest(req.headers.authorization);
+      const b = req.body ?? {};
+      const saved = await saveRating({ tripKey: b.tripKey, rater: b.rater, userId: user?.id ?? null, stars: b.stars, reasons: b.reasons, comment: b.comment, consent: b.consent, trip: b.consent === true ? b.trip : undefined });
+      void recordProductEvent("rate", String(b.session ?? ""));
+      res.json({ stars: saved.stars, reasons: saved.reasons, comment: saved.comment, consent: saved.consent });
+    } catch (error: any) {
+      if (error instanceof RatingInputError) return res.status(400).json({ error: error.message });
+      console.error("Error saving a rating:", error);
+      res.status(500).json({ error: "Failed to save the rating." });
+    }
+  });
+  app.get("/api/rating", async (req, res) => {
+    try {
+      const user = await userFromRequest(req.headers.authorization);
+      const tripKey = String(req.query.tripKey ?? "");
+      const rater = user?.id ?? String(req.query.rater ?? "");
+      res.json({ rating: tripKey && rater ? await loadRating(tripKey, rater) : null });
+    } catch (error: any) {
+      console.error("Error reading a rating:", error);
+      res.status(500).json({ error: "Failed to read the rating." });
+    }
+  });
+
+  // Product data (plan item 18): event name + random session id, nothing else. Not rate limited by cost.
+  app.post("/api/events", async (req, res) => {
+    const { name, session } = req.body ?? {};
+    res.status((await recordProductEvent(String(name ?? ""), String(session ?? ""))) ? 204 : 400).end();
+  });
+
+  // Delete account (plan item 19): trips, preferences, ratings and event-log runs go with it.
+  app.delete("/api/account", limited(1), async (req, res) => {
+    try {
+      const user = await userFromRequest(req.headers.authorization);
+      if (!user) return res.status(401).json({ error: "Sign in first." });
+      await deleteAccount(user.id);
+      res.status(204).end();
+    } catch (error: any) {
+      if (error instanceof AccountUnavailableError) return res.status(503).json({ error: error.message });
+      console.error("Error deleting an account:", error);
+      res.status(500).json({ error: "Failed to delete the account." });
     }
   });
 

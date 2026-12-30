@@ -238,10 +238,6 @@
     "failed": "Search failed"
   },
   "actions": {
-    "saveToCloud": "Save to cloud",
-    "loginToSave": "Log in to save to cloud",
-    "saved": "Saved!",
-    "saveFailed": "Failed to save to cloud.",
     "exportImage": "Export image",
     "exportPdf": "Export PDF",
     "exportFailed": "Export failed",
@@ -249,7 +245,6 @@
     "share": "Create share link",
     "shareCopied": "Share link copied",
     "shareFailed": "Failed to create share link",
-    "logout": "Log out {email}",
     "generateFailed": "Failed to generate"
   },
   "undo": {
@@ -510,5 +505,72 @@
       "notXhs": "No Xiaohongshu link found in that text."
     },
     "titleOnly": "Xiaohongshu needs a login to show this note, so only its share title was used. For the full note, send screenshots."
+  },
+  "account": {
+    "signIn": "Sign in",
+    "signUp": "Create account",
+    "withGoogle": "Continue with Google",
+    "googleNote": "Google sign-in doesn't work in mainland China; use email there.",
+    "email": "Email",
+    "password": "Password (at least 8 characters)",
+    "noAccount": "No account yet? Create one",
+    "haveAccount": "Have an account? Sign in",
+    "checkInbox": "Check your inbox to confirm the account, then sign in.",
+    "menu": "Account",
+    "myTrips": "My trips",
+    "settings": "Settings",
+    "signOut": "Sign out",
+    "backToPlanner": "Back to planner",
+    "signInForTrips": "Sign in to keep your trips and open them on any device.",
+    "noTrips": "No trips yet. Trips you plan while signed in appear here.",
+    "open": "Open",
+    "rename": "Rename",
+    "saveName": "Save",
+    "copy": "Copy",
+    "copySuffix": "(copy)",
+    "share": "Share",
+    "delete": "Delete",
+    "confirmDeleteTrip": "Delete \"{name}\"? This can't be undone.",
+    "preferences": "Remembered preferences",
+    "exportTitle": "Export your data",
+    "exportHint": "Trips, preferences and ratings in one JSON file.",
+    "exportButton": "Download JSON",
+    "deleteTitle": "Delete account",
+    "deleteHint": "Deletes the account with its trips, preferences, ratings and logs. Type \"{word}\" to confirm.",
+    "deleteWord": "delete",
+    "deleteButton": "Delete account",
+    "signInToKeep": "Sign in to keep it in My trips",
+    "inMyTrips": "Kept in My trips",
+    "saving": "Saving…",
+    "saveFailed": "Couldn't save to My trips",
+    "moveTrips_one": "This browser has {count} trip from before you signed in. Move it into your account?",
+    "moveTrips_other": "This browser has {count} trips from before you signed in. Move them into your account?",
+    "moveYes": "Move",
+    "moveNo": "Not now",
+    "errors": {
+      "wrongPassword": "Wrong email or password.",
+      "exists": "That email already has an account. Sign in instead.",
+      "weakPassword": "Password too short or too weak (at least 8 characters).",
+      "generic": "Something went wrong: {error}",
+      "googleLater": "This Google Maps trip can't be loaded right now. Try again later.",
+      "openFailed": "Couldn't open that trip."
+    }
+  },
+  "rating": {
+    "prompt": "How is this plan?",
+    "stars_one": "{count} star",
+    "stars_other": "{count} stars",
+    "thanks": "Thanks — change",
+    "reasons": {
+      "too_rushed": "Too rushed",
+      "wrong_places": "Places don't fit",
+      "bad_route": "Route goes back and forth",
+      "not_my_taste": "Not my preferences",
+      "other": "Other"
+    },
+    "commentPlaceholder": "One line on why (optional)",
+    "consent": "Allow this trip to help improve Wayfound (account details removed)",
+    "submit": "Send",
+    "failed": "Couldn't save the rating."
   }
 }
