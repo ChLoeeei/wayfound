@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
+import FloatingMenu from './FloatingMenu';
 import { Star, ExternalLink, Trash2, GripVertical, Lock, LockOpen, RefreshCw, MoreHorizontal } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -75,28 +76,15 @@ export default function PlaceCard({
   const t = useT();
   const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const [imageFailed, setImageFailed] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
 
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: place.id,
     disabled: disableDrag,
   });
 
-  // Close the "···" menu on an outside click or Escape.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [menuOpen]);
 
   const dragStyle: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -198,8 +186,9 @@ export default function PlaceCard({
                     <RefreshCw size={14} />
                   </button>
                 )}
-                <div className="relative" ref={menuRef}>
+                <div className="relative">
                   <button
+                    ref={moreRef}
                     type="button"
                     onClick={stop(() => setMenuOpen(v => !v))}
                     aria-label={t('place.more')}
@@ -210,14 +199,10 @@ export default function PlaceCard({
                   >
                     <MoreHorizontal size={15} />
                   </button>
-                  {menuOpen && (
-                    <div
-                      role="menu"
-                      onClick={e => e.stopPropagation()}
-                      onPointerDown={e => e.stopPropagation()}
-                      className="absolute right-0 top-9 z-30 w-56 py-1 bg-surface border border-border rounded-xl shadow-lg"
-                      data-testid={`place-menu-${place.id}`}
-                    >
+                  {/* Floats above the page so the scrolling plan column cannot cut it off. React events
+                      from the portal still bubble to the card, hence the stopPropagation. */}
+                  <FloatingMenu anchorRef={moreRef} open={menuOpen} onClose={closeMenu} width={224} className="py-1" testId={`place-menu-${place.id}`}>
+                    <div onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
                       {onToggleLock && (
                         <button
                           type="button"
@@ -270,7 +255,7 @@ export default function PlaceCard({
                         </button>
                       )}
                     </div>
-                  )}
+                  </FloatingMenu>
                 </div>
               </div>
             )}

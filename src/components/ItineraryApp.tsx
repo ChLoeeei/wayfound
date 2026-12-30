@@ -5,6 +5,7 @@ import { PlanningInput, ClarificationQuestion, Itinerary, Place, SlotPeriod } fr
 import MapPane from './MapPane';
 import ItineraryPane from './ItineraryPane';
 import TopBar from './TopBar';
+import FloatingMenu from './FloatingMenu';
 import ConversationPane, { type Stage } from './ConversationPane';
 import AgentPanel, { type AgentPanelTab, loadPanelOpen, savePanelOpen } from './AgentPanel';
 import type { LessonFilter } from '../lib/lessons';
@@ -549,11 +550,14 @@ export default function ItineraryApp() {
   };
 
   const onSelectPlace = useCallback((id: string) => setSelectedPlaceId(id), []);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   const menuItem = 'flex items-center gap-2.5 w-full min-h-[40px] px-3 text-left text-sm hover:bg-bg-base disabled:opacity-50 rounded-lg';
   const moreMenu = itinerary ? (
     <div className="relative print:hidden">
       <button
+        ref={moreButtonRef}
         type="button"
         aria-label={t('itinerary.more')}
         aria-expanded={menuOpen}
@@ -563,11 +567,9 @@ export default function ItineraryApp() {
       >
         <MoreHorizontal size={16} />
       </button>
-      {menuOpen && (
-        <div
-          className="absolute right-0 top-full mt-1 z-30 w-60 bg-surface border border-border rounded-xl shadow-lg p-1.5 flex flex-col"
-          onClick={() => setMenuOpen(false)}
-        >
+      {/* Floats above the page: inside the scrolling plan column it was cut off at the column edge. */}
+      <FloatingMenu anchorRef={moreButtonRef} open={menuOpen} onClose={closeMenu} width={240} className="p-1.5" testId="more-menu-list">
+        <div className="flex flex-col" onClick={() => setMenuOpen(false)}>
           <button type="button" onClick={handleSaveToCloud} disabled={saving} className={menuItem} data-testid="save-btn">
             {saving ? <Loader2 size={16} className="animate-spin" /> : <Cloud size={16} />}
             {user ? (savedSuccess ? t('actions.saved') : t('actions.saveToCloud')) : t('actions.loginToSave')}
@@ -590,7 +592,7 @@ export default function ItineraryApp() {
             </button>
           )}
         </div>
-      )}
+      </FloatingMenu>
     </div>
   ) : null;
 
