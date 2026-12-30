@@ -51,6 +51,16 @@ describe('MapPane routing', () => {
     expect(screen.queryByTestId('amap-map-pane')).toBeNull();
   });
 
+  it('the trip\'s stored mapProvider wins over the destination (Luoyang is not in the old city list)', () => {
+    render(<MapPane itinerary={{ ...itinerary('洛阳'), mapProvider: 'amap' }} selectedPlaceId={null} onSelectPlace={() => {}} activeDay={null} />);
+    expect(screen.getByTestId('amap-map-pane')).toBeTruthy();
+  });
+
+  it('a Hong Kong trip stored as "free" uses the OpenStreetMap pane', () => {
+    render(<MapPane itinerary={{ ...itinerary('香港'), mapProvider: 'free' }} selectedPlaceId={null} onSelectPlace={() => {}} activeDay={null} />);
+    expect(screen.getByTestId('leaflet-map-pane')).toBeTruthy();
+  });
+
   it('defaults to AmapMapPane when there is no itinerary yet', () => {
     render(<MapPane itinerary={null} selectedPlaceId={null} onSelectPlace={() => {}} activeDay={null} />);
     expect(screen.getByTestId('amap-map-pane')).toBeTruthy();

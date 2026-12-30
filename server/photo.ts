@@ -13,6 +13,7 @@
  */
 import type OpenAI from 'openai';
 import { ToolContext, runTool } from './tools/index';
+import type { MapProviderId } from './maps';
 import { parseLngLat, type Poi } from './tools/provider';
 import { nameMatches } from './agent';
 
@@ -239,14 +240,19 @@ export function searchVariants(seen: Pick<VisionResult, 'name' | 'nameEn'>): str
 }
 
 /** Vision → verification. Candidates come from search_places only. */
-export async function identifyPhoto(client: OpenAI, dataUrl: string, destination: string, language?: string): Promise<IdentifyResult> {
+/**
+ * `mapProvider`: the trip's provider (the photo's place is added to that
+ * trip, so it is searched with the same map service). Default: the old
+ * city-list rule on the photo's city, then the destination.
+ */
+export async function identifyPhoto(client: OpenAI, dataUrl: string, destination: string, language?: string, mapProvider?: MapProviderId): Promise<IdentifyResult> {
   const { kind, bytes } = decodeImageDataUrl(dataUrl);
   const clean = stripMetadata(kind, bytes);
   const seen = await describePhoto(client, kind, clean, destination, language);
   if (!seen.name && !seen.nameEn) return { identified: seen, candidates: [], confident: false };
   if (!seen.name) seen.name = seen.nameEn;
 
-  const ctx = new ToolContext(seen.city || destination);
+  const ctx = new ToolContext(seen.city || destination, undefined, mapProvider);
   const regions = [...new Set([seen.city, destination].filter(Boolean))];
   const variants = searchVariants(seen);
   let searchedIn: string | undefined;

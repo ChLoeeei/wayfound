@@ -57,6 +57,7 @@ import { execSync } from 'child_process';
 import { generateItinerary, type ToolCallRecord, type AgentStepRecord, type AgentUsage } from '../../server/agent';
 import type { RubricResult } from '../fuzzy/judge';
 import { getMapProvider } from '../../server/tools/provider';
+import { decideMapProvider } from '../../server/maps';
 import { computeGroundingWarning } from '../../server/tools/attributions';
 import { drainMapboxRequestLog, type MapboxRequestLogEntry } from '../../server/tools/mapbox';
 import {
@@ -166,6 +167,8 @@ interface CaseResult {
   judge?: RubricResult;
   /** Set when the judge call itself failed; the run's other scores still count, the reward omits the judge term. */
   judgeError?: string;
+  /** The map provider the run used (server/maps). Absent on runs saved before it. */
+  mapProvider?: string;
   /** How the run got there (tests/eval/trajectory.ts, item 22). Absent on runs saved before it. */
   trajectory?: TrajectoryMetrics;
   /** Event-log check (EVAL_EVENT_LOG=1). */
@@ -522,6 +525,8 @@ async function runCaseOnce(
   });
   // Every run is recorded: to the event log with EVAL_EVENT_LOG=1, else in memory only (trajectory metrics, item 22).
   const recorder = new RunRecorder(eventSink ?? new MemorySink(), { kind: 'generate', config: 'eval', destination: c.destination });
+  // Same decision as the server makes before a generation (server/maps).
+  const route = await decideMapProvider(c.destination);
   try {
     const itinerary = (await generateItinerary(
       {
@@ -533,7 +538,7 @@ async function runCaseOnce(
         budget: c.budget,
         specialNeeds: c.specialNeeds,
       },
-      { client, trace, stepTrace, usage, temperature, lessons, recorder, config: 'eval' },
+      { client, trace, stepTrace, usage, temperature, lessons, recorder, config: 'eval', mapProvider: route.provider },
     )) as Itinerary;
     const base = info();
     const eventLog = eventSink ? await checkEventLog(recorder, stepTrace) : undefined;
@@ -560,7 +565,7 @@ async function runCaseOnce(
     );
     return {
       trace,
-      result: { ...base, reward, toolCalls, constraints, hallucination, destinationContext, judge, judgeError, itineraryFile: `itineraries/${itineraryFileName}`, trajectory, ...(eventLog ? { eventLog } : {}) },
+      result: { ...base, reward, toolCalls, constraints, hallucination, destinationContext, judge, judgeError, itineraryFile: `itineraries/${itineraryFileName}`, mapProvider: route.provider, trajectory, ...(eventLog ? { eventLog } : {}) },
     };
   } catch (err: any) {
     const message = err.message ?? String(err);

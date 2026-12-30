@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { runTool, toolDefinitions, ToolContext } from './tools';
 import { toolCallBudgetHook } from './tools/pipeline';
+import type { MapProviderId } from './maps';
 import type { Poi } from './tools/provider';
 import { RunCancelledError, cancelOnAbort, type RunConfig, type RunRecorder, type StepMeta } from './events';
 
@@ -297,6 +298,8 @@ export interface RunAgentOptions {
    * written as at the step cap. 0 or absent = no cap.
    */
   runBudget?: { maxToolCalls?: number; maxPromptTokens?: number };
+  /** The trip's map provider (server/maps decideMapProvider). Default: the old city-list rule. */
+  mapProvider?: MapProviderId;
   /** Replaces runTool (event-log replay feeds recorded results through it; server/events/replayRun.ts). */
   toolRunner?: (ctx: ToolContext, name: string, args: Record<string, any>) => Promise<unknown>;
 }
@@ -406,7 +409,7 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
 
   const segmented = isSegmented(req);
   const userPrompt = buildUserPrompt(req);
-  const ctx = new ToolContext(req.destination, opts.config);
+  const ctx = new ToolContext(req.destination, opts.config, opts.mapProvider);
   if (opts.runBudget?.maxToolCalls) ctx.beforeHooks.push(toolCallBudgetHook(opts.runBudget.maxToolCalls));
   const maxPromptTokens = opts.runBudget?.maxPromptTokens ?? 0;
   let promptTokensSpent = 0;
@@ -423,6 +426,7 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
     maxSteps,
     temperature,
     config: ctx.config,
+    mapProvider: ctx.mapProvider,
     runBudget: opts.runBudget ?? null,
     recoveryDisabled: RECOVERY_DISABLED,
     stepDashboard: stepDashboardOn(),

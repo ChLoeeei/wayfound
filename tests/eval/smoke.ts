@@ -7,6 +7,8 @@
  *   edge         urumqi-family-14d-vegetarian-baby   14-day trip, segmented writer
  *   edit         tokyo-replace-kappabashi-dessert    parse-edit + replan
  *   photo        sensoji                             vision + search grounding
+ *   maps         洛阳 → amap; 香港, 澳门, 台北, 东京 → free   provider routing, no model call
+ *   + every generated trip must use one map provider only (tool-result sources)
  *
  * It drives the existing harnesses (run-eval / run-edit-eval / run-photo-eval)
  * as child processes and reads their reports. Nothing is written to
@@ -17,7 +19,7 @@
  * the eval tool cache unless SMOKE_LIVE_TOOLS=1.
  *
  * Options:
- *   SMOKE_ONLY=generate,edit,photo     run only these parts
+ *   SMOKE_ONLY=maps,generate,edit,photo  run only these parts
  *   SMOKE_GENERATE=<case ids>          replace the three fixed generation cases (a quick single-case check)
  *   SMOKE_EXTRA_GENERATE=<case ids>    a feature's own generation cases (cases.json ids)
  *   SMOKE_EXTRA_EDIT=<case ids>        ... edit-cases.json ids
@@ -32,10 +34,21 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import 'dotenv/config';
+import { decideMapProvider } from '../../server/maps';
+import { mapProvidersUsed } from './trajectory';
 
 const GENERATE = ['beijing-solo-history', 'tokyo-family-food-culture', 'urumqi-family-14d-vegetarian-baby'];
 const EDIT = ['tokyo-replace-kappabashi-dessert'];
 const PHOTO = ['sensoji'];
+/** Destination → expected provider (plan item 41). */
+const ROUTING: Array<[string, 'amap' | 'free']> = [
+  ['洛阳', 'amap'],
+  ['香港', 'free'],
+  ['澳门', 'free'],
+  ['台北', 'free'],
+  ['东京', 'free'],
+];
 
 /** Floors well under what these cases scored in the v2 runs (tool ≥ 0.75, constraint ≥ 0.79, hallucination ≤ 0.05). */
 const GEN_MIN_TOOL_CORRECT = 0.7;
@@ -95,6 +108,12 @@ function generate() {
     const problems: string[] = [];
     if (r.error) problems.push(`error: ${String(r.error).slice(0, 120)}`);
     if (r.degraded) problems.push('provider-degraded');
+    if (!r.error && r.trajectory) {
+      const used = mapProvidersUsed(r.trajectory.sources ?? {});
+      if (used.length > 1 || (r.mapProvider && used.length === 1 && used[0] !== r.mapProvider)) {
+        problems.push(`map providers mixed: trip ${r.mapProvider}, results from ${used.join(' + ')}`);
+      }
+    }
     if (!r.error) {
       const ev = r.eventLog;
       if (!ev?.stored) problems.push('event log: run not stored');
@@ -148,6 +167,16 @@ function photo() {
   }
 }
 
+async function maps() {
+  process.env.TOOL_CACHE_DIR ??= 'tests/eval/.tool-cache';
+  for (const [dest, want] of ROUTING) {
+    const d = await decideMapProvider(dest);
+    checks.push({ part: 'maps', id: dest, pass: d.provider === want && d.method === 'country-code', detail: `${d.provider} (${d.method}: ${d.reason}), expected ${want}` });
+  }
+}
+
+async function mainSmoke() {
+if (wants('maps')) await maps();
 if (wants('generate')) generate();
 if (wants('edit')) edit();
 if (wants('photo')) photo();
@@ -157,3 +186,9 @@ for (const c of checks) console.log(`${c.pass ? 'PASS' : 'FAIL'}  ${c.part.padEn
 const failed = checks.filter(c => !c.pass).length;
 console.log(failed ? `\n${failed} of ${checks.length} failed.` : `\nAll ${checks.length} passed.`);
 process.exit(failed ? 1 : 0);
+}
+
+mainSmoke().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

@@ -137,6 +137,13 @@ export interface Itinerary {
   startDate: string;
   endDate: string;
   days: Day[];
+  /**
+   * The map provider of this trip (server/maps): decided by the server
+   * before generation, never changed afterwards. Search, routes, the base map
+   * and edits all use it. Absent on trips saved before it existed (the
+   * destination then decides, as before).
+   */
+  mapProvider?: 'amap' | 'google' | 'free';
   createdAt?: string;
   updatedAt?: string;
   /**

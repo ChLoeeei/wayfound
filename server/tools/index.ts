@@ -1,9 +1,8 @@
 import OpenAI from 'openai';
-import * as amap from './amap';
-import * as mapbox from './mapbox';
 import * as wikivoyage from './wikivoyage';
 import { cachedToolCall } from './cache';
-import { getMapProvider, parseLngLat, type MapProvider, type Poi } from './provider';
+import { parseLngLat, type Poi } from './provider';
+import { cityListProvider, getMapAdapter, type MapAdapter, type MapProviderId } from '../maps';
 import { runToolPipeline, type BeforeHook, type PipelineContext, type ToolResultMeta } from './pipeline';
 import type { RunConfig } from '../events/types';
 import { runConfigFromEnv } from '../config';
@@ -86,7 +85,11 @@ function poiToSerializable(p: Poi): SerializablePoi | null {
  *     id formats never collide in practice).
  */
 export class ToolContext implements PipelineContext {
-  readonly provider: MapProvider;
+  /** The run's map provider (server/maps): decided before the run, never changed during it. */
+  readonly mapProvider: MapProviderId;
+  readonly adapter: MapAdapter;
+  /** Cache / memo label of the provider ("amap", "mapbox" for the free chain). */
+  readonly provider: string;
   config: RunConfig;
   /** Budget / rate-limit checks run before every tool call (item 9). */
   beforeHooks: BeforeHook[] = [];
@@ -102,8 +105,15 @@ export class ToolContext implements PipelineContext {
    */
   readonly servedPhotoUrls = new Set<string>();
 
-  constructor(destination: string, config: RunConfig = defaultRunConfig()) {
-    this.provider = getMapProvider(destination);
+  /**
+   * `mapProvider` should come from decideMapProvider (server/maps) or the
+   * itinerary's stored `mapProvider`; without it the old city-list rule is
+   * used (callers that have not been given one yet).
+   */
+  constructor(destination: string, config: RunConfig = defaultRunConfig(), mapProvider?: MapProviderId) {
+    this.mapProvider = mapProvider ?? cityListProvider(destination);
+    this.adapter = getMapAdapter(this.mapProvider);
+    this.provider = this.adapter.cacheLabel;
     this.config = config;
   }
 
@@ -155,7 +165,7 @@ export async function runTool(ctx: ToolContext, name: string, args: Record<strin
 
 /** The tool itself, without the pipeline. */
 async function executeTool(ctx: ToolContext, name: string, args: Record<string, any>): Promise<unknown> {
-  const client = ctx.provider === 'amap' ? amap : mapbox;
+  const client = ctx.adapter;
   switch (name) {
     case 'search_places': {
       const { keywords, region, limit } = args;

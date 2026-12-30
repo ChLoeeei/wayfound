@@ -398,7 +398,7 @@ export default function ItineraryApp() {
     }
     setPhoto({ status: 'identifying', preview: image });
     try {
-      const result = await identifyPhotoRequest(image, current.destination, lang);
+      const result = await identifyPhotoRequest(image, current.destination, lang, current.mapProvider);
       setPhoto({ status: 'ready', preview: image, result });
     } catch (err: any) {
       setPhoto({ status: 'failed', preview: image, error: t('photo.errors.request', { error: describeApiError(err, t) }) });
@@ -730,6 +730,7 @@ export default function ItineraryApp() {
       {searchTarget && itinerary && (
         <PlaceSearchModal
           destination={itinerary.destination}
+          mapProvider={itinerary.mapProvider}
           initialDayNumber={searchTarget.dayNumber}
           initialPeriod={searchTarget.period}
           availableDays={itinerary.days.map(d => d.dayNumber)}

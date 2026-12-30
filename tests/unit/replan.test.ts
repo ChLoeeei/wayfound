@@ -133,6 +133,7 @@ describe('replanItinerary', () => {
     expect(r.removedPlaceIds).toEqual(['c']);
     expect(r.modelCalled).toBe(true);
     expect(r.attempt).toBe(1);
+    expect(r.itinerary.mapProvider).toBeUndefined(); // the fixture has none; the server fills it before replanning
     const strip = (it: Itinerary) => it.days.map(d => d.slots.map(s => s.places.map(p => ({ id: p.id, name: p.name, cost: p.estimatedCost }))));
     const beforeStripped = strip(base);
     const afterStripped = strip(after);
@@ -220,5 +221,12 @@ describe('replanItinerary', () => {
     const noTime = (xs: any[]) => xs.map(({ timestamp: _t, ...x }) => x);
     expect(noTime(stepsFromEvents(stored.events))).toEqual(noTime(stepTrace));
     expect(stored.events.map(e => e.type)).toEqual(expect.arrayContaining(['user_input', 'tool_call', 'tool_result', 'model_request', 'model_response', 'validation', 'itinerary_change', 'final_output']));
+  });
+
+  it('keeps the trip\'s map provider through an edit', async () => {
+    const { client } = clientReplying();
+    const r = await replanItinerary({ itinerary: { ...base, mapProvider: 'free' }, plan: plan({ intent: 'remove', targetSlots: [{ dayNumber: 1, period: 'morning', slotId: 'slot-b' }] }) }, { client });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    expect(r.itinerary.mapProvider).toBe('free');
   });
 });

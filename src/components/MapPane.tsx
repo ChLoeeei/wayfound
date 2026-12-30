@@ -35,7 +35,9 @@ export const MARKER_COLORS = { stop: '#16181D', selected: '#0F6E66', route: '#0F
  * from one engine to the other in place.
  */
 export default function MapPane(props: MapPaneProps) {
-  const provider = props.itinerary ? getMapProvider(props.itinerary.destination) : 'amap';
+  // The trip's stored provider decides (server/maps); trips saved before it existed fall back to the destination rule.
+  const stored = props.itinerary?.mapProvider;
+  const provider = stored ? (stored === 'amap' ? 'amap' : 'mapbox') : props.itinerary ? getMapProvider(props.itinerary.destination) : 'amap';
 
   if (provider === 'amap') {
     return <AmapMapPane key="amap" {...props} />;

@@ -57,6 +57,32 @@ export interface TrajectoryMetrics {
   sources: Record<string, number>;
 }
 
+/** Which map provider each tool-result source belongs to (Wikivoyage belongs to none). */
+const SOURCE_PROVIDER: Record<string, string> = {
+  amap: 'amap',
+  geoapify: 'free',
+  osm: 'free',
+  mapbox: 'free',
+  routing: '', // calculate_distance: the provider is the run's own
+  'straight-line estimate': '',
+  google: 'google',
+};
+
+/**
+ * The map providers whose results a run used (from tool-result sources;
+ * "geoapify+osm" counts for each part). One trip should use one provider.
+ */
+export function mapProvidersUsed(sources: Record<string, number>): string[] {
+  const out = new Set<string>();
+  for (const key of Object.keys(sources)) {
+    for (const part of key.split('+')) {
+      const p = SOURCE_PROVIDER[part];
+      if (p) out.add(p);
+    }
+  }
+  return [...out].sort();
+}
+
 const canonical = (v: any): any =>
   Array.isArray(v) ? v.map(canonical) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
 

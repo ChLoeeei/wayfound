@@ -146,6 +146,8 @@ export async function replayGeneration(events: AgentEvent[]): Promise<ReplayRepo
       maxSteps: input.maxSteps,
       temperature: input.temperature,
       config: input.config,
+      // Runs logged before mapProvider existed used the city-list rule (the default).
+      mapProvider: input.mapProvider ?? undefined,
       runBudget: input.runBudget ?? undefined,
       lessons,
       toolRunner,

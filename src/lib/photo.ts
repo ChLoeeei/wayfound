@@ -51,11 +51,11 @@ export async function prepareImage(file: File): Promise<string> {
   }
 }
 
-export async function identifyPhotoRequest(image: string, destination: string, language: string): Promise<IdentifyResult> {
+export async function identifyPhotoRequest(image: string, destination: string, language: string, mapProvider?: string): Promise<IdentifyResult> {
   const res = await fetch(`${process.env.API_BASE_URL}/api/identify-photo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ image, destination, language }),
+    body: JSON.stringify({ image, destination, language, ...(mapProvider ? { mapProvider } : {}) }),
   });
   const data = (await res.json().catch(() => null)) as (IdentifyResult & { error?: string }) | null;
   if (!res.ok || !data) throw apiErrorFrom(res, data, `HTTP ${res.status}`);

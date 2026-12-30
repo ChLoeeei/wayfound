@@ -19,6 +19,8 @@ interface SearchResult {
 
 interface PlaceSearchModalProps {
   destination: string;
+  /** The trip's map provider: results come from the same map service as the rest of the trip. */
+  mapProvider?: 'amap' | 'google' | 'free';
   initialDayNumber: number;
   initialPeriod: SlotPeriod;
   availableDays: number[];
@@ -28,6 +30,7 @@ interface PlaceSearchModalProps {
 
 export default function PlaceSearchModal({
   destination,
+  mapProvider,
   initialDayNumber,
   initialPeriod,
   availableDays,
@@ -58,7 +61,7 @@ export default function PlaceSearchModal({
       setLoading(true);
       setError('');
       try {
-        const params = new URLSearchParams({ q: query, region: destination, limit: '10' });
+        const params = new URLSearchParams({ q: query, region: destination, limit: '10', ...(mapProvider ? { provider: mapProvider } : {}) });
         const res = await fetch(`${process.env.API_BASE_URL}/api/search-places?${params.toString()}`);
         const data = await res.json().catch(() => null);
         if (!res.ok) throw apiErrorFrom(res, data, t('search.failed'));
@@ -74,7 +77,7 @@ export default function PlaceSearchModal({
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, destination]);
+  }, [query, destination, mapProvider]);
 
   const handlePick = (r: SearchResult) => {
     const place: Place = {

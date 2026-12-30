@@ -320,7 +320,8 @@ async function replanCore(req: ReplanRequest, opts: ReplanOptions, finalSteps: n
     return finish(after, v, 1, false, []);
   }
 
-  const ctx = new ToolContext(req.itinerary.destination, opts.config);
+  // The trip's own provider: an edit never switches to another map service.
+  const ctx = new ToolContext(req.itinerary.destination, opts.config, req.itinerary.mapProvider);
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: 'system', content: buildSystemPrompt() },
     { role: 'user', content: buildUserPrompt(req, targets) },

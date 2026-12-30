@@ -8,7 +8,8 @@ import OpenAI from "openai";
 import { createDeepSeekClient } from "./server/llm";
 import { buildClarifications } from "./src/lib/clarifications";
 import { generateItinerary, type PlanningRequest, type ToolCallRecord } from "./server/agent";
-import { searchPlaces, parseLngLat } from "./server/tools/amap";
+import { parseLngLat } from "./server/tools/provider";
+import { decideMapProvider, getMapAdapter, isMapProviderId, type MapProviderId } from "./server/maps";
 import { computeSourceAttributions, computeGroundingWarning } from "./server/tools/attributions";
 import { getLiveLibrary, lessonsForRequest } from "./server/experience/live";
 import { ungroundedPlaceNames } from "./server/grounding";
@@ -204,7 +205,9 @@ async function startServer() {
       const region = req.query.region ? String(req.query.region) : undefined;
       const limit = Math.min(Math.max(parseInt(String(req.query.limit || '10'), 10) || 10, 1), 20);
       if (!keywords) return res.json({ results: [] });
-      const r = await searchPlaces(keywords, region, limit);
+      // The trip's provider (one trip = one map service); without one, decide from the region.
+      const provider: MapProviderId = isMapProviderId(req.query.provider) ? req.query.provider : (await decideMapProvider(region ?? keywords)).provider;
+      const r = await getMapAdapter(provider).searchPlaces(keywords, region, limit);
       const results = r.pois
         .map(p => {
           const c = parseLngLat(p.location);
@@ -221,7 +224,7 @@ async function startServer() {
           };
         })
         .filter(Boolean);
-      res.json({ results });
+      res.json({ results, mapProvider: provider });
     } catch (error: any) {
       console.error('Error searching places:', error);
       res.status(500).json({ error: 'Failed to search places' });
@@ -252,6 +255,9 @@ async function startServer() {
       // without a library.
       // Without the toggle (online) the request cannot turn the library off; the client hides it.
       const lessons = FEATURES.libraryInPrompts ? lessonsForRequest(FEATURES.libraryToggle ? useLibrary : true, destination) : undefined;
+      // Decided by code before generation, never by the model; fixed for the trip's lifetime.
+      const route = await decideMapProvider(destination);
+      console.log(`[maps] ${destination} -> ${route.provider} (${route.method}: ${route.reason})`);
       recorder = newRecorder(eventSink, "generate", destination);
       if (recorder) requestId = recorder.runId;
       // One generation per visitor at a time; a superseded one is cancelled by the client and releases quickly.
@@ -277,7 +283,7 @@ async function startServer() {
           // Only 'en' / 'zh' reach the prompt; anything else is dropped.
           language: language === 'en' || language === 'zh' ? language : undefined,
         },
-        { client: deepseek, trace, lessons, pois, recorder, signal, config: RUN_CONFIG, runBudget },
+        { client: deepseek, trace, lessons, pois, recorder, signal, config: RUN_CONFIG, runBudget, mapProvider: route.provider },
       );
 
       // Shared with tests/eval/run-eval.ts so the eval harness's
@@ -317,7 +323,7 @@ async function startServer() {
 
       // v2 structured state: slot ids, estimated times and travel, version
       // (server/structure.ts). Outside the agent, so eval output is unchanged.
-      const structured = structureItinerary(itinerary as any, pois);
+      const structured = { ...structureItinerary(itinerary as any, pois), mapProvider: route.provider };
 
       res.json({
         ...(structured as object),
@@ -374,6 +380,8 @@ async function startServer() {
       if (!body.itinerary?.days || !body.plan?.targetSlots) {
         return res.status(400).json({ error: "itinerary and plan are required." });
       }
+      // Trips saved before mapProvider existed get one now, the same way generation decides it.
+      if (!isMapProviderId(body.itinerary.mapProvider)) body.itinerary.mapProvider = (await decideMapProvider(body.itinerary.destination ?? "")).provider;
       const recorder = newRecorder(eventSink, "replan", body.itinerary.destination ?? "");
       const requestId = recorder?.runId ?? randomUUID();
       const result = await replanItinerary(
@@ -404,11 +412,12 @@ async function startServer() {
   // come back as candidates. Nothing is written to disk.
   app.post("/api/identify-photo", limited(1), express.json({ limit: "9mb" }), async (req, res) => {
     try {
-      const { image, destination, language } = req.body as { image?: unknown; destination?: unknown; language?: unknown };
+      const { image, destination, language, mapProvider } = req.body as { image?: unknown; destination?: unknown; language?: unknown; mapProvider?: unknown };
       if (typeof image !== "string" || typeof destination !== "string" || !destination.trim()) {
         return res.status(400).json({ error: "image and destination are required." });
       }
-      const result = await identifyPhoto(deepseek, image, destination.trim(), language === "zh" ? "zh" : "en");
+      const provider = isMapProviderId(mapProvider) ? mapProvider : (await decideMapProvider(destination.trim())).provider;
+      const result = await identifyPhoto(deepseek, image, destination.trim(), language === "zh" ? "zh" : "en", provider);
       res.json(result);
     } catch (error: any) {
       if (error instanceof PhotoInputError) return res.status(400).json({ error: error.message, code: error.code });
