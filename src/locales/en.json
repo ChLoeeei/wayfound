@@ -191,7 +191,8 @@
       "transit": "Transit about {minutes} min",
       "drive": "Drive about {minutes} min",
       "estimated": "estimate"
-    }
+    },
+    "dayLabel": "Day {day}"
   },
   "period": {
     "morning": "Morning",
@@ -222,7 +223,10 @@
     "locked": "Kept",
     "replace": "Replace this stop",
     "more": "More actions",
-    "photoBy": "Photo:"
+    "photoBy": "Photo:",
+    "moveToDay": "Move to",
+    "enlargePhoto": "Photo of {name}, click to enlarge",
+    "showMore": "Show the whole note"
   },
   "search": {
     "title": "Add a place",

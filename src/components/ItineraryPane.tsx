@@ -21,7 +21,6 @@ import {
   PERIOD_TIME_HINT,
   findPlace,
   movePlace,
-  changeSlot,
   deletePlace,
   dayCostPerPerson,
   isWithinDailyBudget,
@@ -182,9 +181,13 @@ export default function ItineraryPane({
 
   const handleDragCancel = () => setActiveDragId(null);
 
-  const handleChangeSlot = (placeId: string, next: SlotPeriod) => {
-    onUpdateItinerary(repackTimes(changeSlot(itinerary, placeId, next)));
+  /** "Move to day N" (periods are changed by dragging): same period, appended at its end. */
+  const handleMoveToDay = (placeId: string, dayNumber: number) => {
+    const found = findPlace(itinerary, placeId);
+    if (!found || found.day.dayNumber === dayNumber) return;
+    onUpdateItinerary(repackTimes(movePlace(itinerary, placeId, dayNumber, found.slot.period)));
   };
+
 
   const handleDelete = (place: Place, dayNumber: number, period: SlotPeriod, atIndex: number) => {
     onRequestDelete(place, dayNumber, period, atIndex);
@@ -407,7 +410,9 @@ export default function ItineraryPane({
                               isSelected={selectedPlaceId === place.id}
                               onSelect={() => onSelectPlace(place.id)}
                               onDelete={!editable ? undefined : () => handleDelete(place, d.dayNumber, slot.period, placeIdx)}
-                              onChangeSlot={!editable ? undefined : next => handleChangeSlot(place.id, next)}
+                              dayNumber={d.dayNumber}
+                              dayNumbers={itinerary.days.map(x => x.dayNumber)}
+                              onMoveToDay={!editable || itinerary.days.length < 2 ? undefined : day => handleMoveToDay(place.id, day)}
                               disableDrag={!editable}
                               hideActions={allDays}
                               onToggleLock={editable && onToggleLock ? () => onToggleLock(place.id) : undefined}

@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Star, ExternalLink, Trash2, ChevronDown, GripVertical, Lock, LockOpen, RefreshCw, MoreHorizontal } from 'lucide-react';
+import { Star, ExternalLink, Trash2, GripVertical, Lock, LockOpen, RefreshCw, MoreHorizontal } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { Itinerary, Place, SlotPeriod } from '../types';
-import { PERIOD_ORDER, proxyImageUrl } from '../lib/itineraryOps';
+import { proxyImageUrl } from '../lib/itineraryOps';
 import { useT } from '../i18n';
 import { placeMapLink } from '../lib/mapLinks';
 import { normalizePlaceType } from '../lib/placeTypes';
@@ -18,7 +18,10 @@ interface PlaceCardProps {
   isSelected: boolean;
   onSelect: () => void;
   onDelete?: () => void;
-  onChangeSlot?: (next: SlotPeriod) => void;
+  /** The day this stop is on, all days of the trip, and "move to day N" (periods change by dragging). */
+  dayNumber?: number;
+  dayNumbers?: number[];
+  onMoveToDay?: (dayNumber: number) => void;
   /** Disable drag-and-drop (read-only views). */
   disableDrag?: boolean;
   /** Hide the buttons and the drag grip (whole-trip export / print). */
@@ -40,10 +43,12 @@ const MENU_ITEM = 'w-full flex items-center gap-2 px-3 py-2 text-left text-[13px
 /**
  * One stop in the day's list (plan item 48): an image of about 96×96 on the
  * left when there is one (no empty space otherwise), then number, name,
- * estimated time, rating, `type · cost · stay` and a one-line note. One row
- * of buttons: replace and expand stay out, the rest (lock, move to another
- * period, open in the map, details, delete) sit under "···". Expanded: the
- * large image and the full note. The whole card is the drag source (a few
+ * estimated time, rating, `type · cost · stay`, a one-line note and a small
+ * "Open in …" link line. One row of buttons: replace stays out, the rest
+ * (lock, move to another day, delete) sit under "···"; periods change by
+ * dragging. Clicking the photo (or the note) opens the large photo with its
+ * credits and the full note; clicking the card selects it, which also lets
+ * a Google trip fetch Google's photo. The whole card is the drag source (a few
  * pixels of movement on desktop, a long press on touch, so scrolling and
  * clicking still work); the grip on the left is the visible hint and the
  * keyboard handle.
@@ -55,7 +60,9 @@ export default function PlaceCard({
   isSelected,
   onSelect,
   onDelete,
-  onChangeSlot,
+  dayNumber,
+  dayNumbers = [],
+  onMoveToDay,
   disableDrag,
   hideActions,
   onToggleLock,
@@ -102,7 +109,8 @@ export default function PlaceCard({
   if (place.duration > 0) meta.push(t('place.hours', { hours: Math.round((place.duration / 60) * 10) / 10 }));
   const border = isSelected ? 'border-accent shadow-sm' : changed ? 'border-updated-line' : place.locked ? 'border-border-strong' : 'border-border hover:border-border-strong';
   const [lang] = useLang();
-  const photo = usePlacePhoto(place, trip, expanded, lang);
+  // Selecting the card (a click) counts as opening it: a Google trip may then fetch Google's photo.
+  const photo = usePlacePhoto(place, trip, expanded || isSelected, lang);
   // Amap photos go through our proxy (no CORS there); Wikimedia and Google URLs are loaded as they are (no key in either).
   const image = photo && !imageFailed ? (photo.source === 'amap' ? proxyImageUrl(photo.url) : photo.url) : null;
   const canDrag = !disableDrag && !hideActions;
@@ -143,8 +151,20 @@ export default function PlaceCard({
         {image && (
           <img
             src={image}
-            alt=""
-            className="flex-none w-24 h-24 rounded-lg object-cover border border-border bg-bg-base"
+            alt={t('place.enlargePhoto', { name: place.name })}
+            role="button"
+            tabIndex={0}
+            onClick={e => {
+              e.stopPropagation();
+              setExpanded(v => !v);
+            }}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setExpanded(v => !v);
+              }
+            }}
+            className="flex-none w-24 h-24 rounded-lg object-cover border border-border bg-bg-base cursor-zoom-in"
             crossOrigin="anonymous"
             referrerPolicy="no-referrer"
             loading="lazy"
@@ -178,16 +198,6 @@ export default function PlaceCard({
                     <RefreshCw size={14} />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={stop(() => setExpanded(v => !v))}
-                  aria-label={t('place.expand')}
-                  aria-expanded={expanded}
-                  data-testid={`place-expand-${place.id}`}
-                  className={ICON_BUTTON}
-                >
-                  <ChevronDown size={15} className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
-                </button>
                 <div className="relative" ref={menuRef}>
                   <button
                     type="button"
@@ -224,34 +234,26 @@ export default function PlaceCard({
                           {place.locked ? t('place.unlock') : t('place.lock')}
                         </button>
                       )}
-                      {onChangeSlot && (
+                      {onMoveToDay && (
                         <label className="flex items-center justify-between gap-2 px-3 py-2 text-[13px] text-text-main">
-                          {t('place.moveTo')}
+                          {t('place.moveToDay')}
                           <select
-                            data-testid={`place-slot-${place.id}`}
-                            value={period}
+                            data-testid={`place-day-${place.id}`}
+                            value={dayNumber}
                             onChange={e => {
-                              const next = e.target.value as SlotPeriod;
-                              if (next !== period) onChangeSlot(next);
+                              const next = Number(e.target.value);
+                              if (next !== dayNumber) onMoveToDay(next);
                               setMenuOpen(false);
                             }}
                             className="bg-surface border border-border-strong rounded-md px-2 py-1 text-text-main focus:outline-none focus:border-accent"
                           >
-                            {PERIOD_ORDER.map(p => (
-                              <option key={p} value={p}>
-                                {t(`period.${p}`)}
+                            {dayNumbers.map(n => (
+                              <option key={n} value={n}>
+                                {t('itinerary.dayLabel', { day: n })}
                               </option>
                             ))}
                           </select>
                         </label>
-                      )}
-                      <a role="menuitem" href={mapLink.href} target="_blank" rel="noopener noreferrer" className={`${MENU_ITEM} no-underline`} data-testid={`place-map-link-${place.id}`}>
-                        <ExternalLink size={14} /> {t(mapLink.labelKey)}
-                      </a>
-                      {place.externalUrl && (
-                        <a role="menuitem" href={place.externalUrl} target="_blank" rel="noopener noreferrer" className={`${MENU_ITEM} no-underline`}>
-                          <ExternalLink size={14} /> {t('place.viewDetails')}
-                        </a>
                       )}
                       {onDelete && (
                         <button
@@ -312,11 +314,41 @@ export default function PlaceCard({
           {place.aiNote && !expanded && (
             // One line here; the whole note when expanded. Printed / exported in full.
             <p
-              className={`m-0 text-[13px] text-text-main/80 leading-snug ${hideActions ? '' : 'truncate'} print:whitespace-normal print:overflow-visible`}
+              className={`m-0 text-[13px] text-text-main/80 leading-snug ${hideActions ? '' : 'truncate cursor-pointer'} print:whitespace-normal print:overflow-visible`}
               data-testid={`place-note-${place.id}`}
+              title={hideActions ? undefined : t('place.showMore')}
+              onClick={
+                hideActions
+                  ? undefined
+                  : e => {
+                      e.stopPropagation();
+                      setExpanded(true);
+                    }
+              }
             >
               {place.aiNote}
             </p>
+          )}
+
+          {!hideActions && (
+            // Small link line on the card itself, as before (plan item 44: the trip's own map service).
+            <div className="flex flex-wrap items-center gap-x-3 text-xs" data-testid={`place-links-${place.id}`}>
+              <a
+                href={mapLink.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={e => e.stopPropagation()}
+                className="inline-flex items-center gap-1"
+                data-testid={`place-map-link-${place.id}`}
+              >
+                {t(mapLink.labelKey)} <ExternalLink size={11} />
+              </a>
+              {place.externalUrl && (
+                <a href={place.externalUrl} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="inline-flex items-center gap-1">
+                  {t('place.viewDetails')} <ExternalLink size={11} />
+                </a>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -325,7 +357,14 @@ export default function PlaceCard({
         <div className="mt-2.5 pt-2.5 border-t border-border flex flex-col gap-2.5 cursor-default" onClick={e => e.stopPropagation()} data-testid={`place-details-${place.id}`}>
           {image && (
             <figure className="m-0 flex flex-col gap-1" data-testid={`place-photo-${place.id}`}>
-              <img src={image} alt={place.name} className="w-full max-h-80 rounded-lg object-cover border border-border" crossOrigin="anonymous" referrerPolicy="no-referrer" />
+              <img
+                src={image}
+                alt={place.name}
+                onClick={() => setExpanded(false)}
+                className="w-full max-h-80 rounded-lg object-cover border border-border cursor-zoom-out"
+                crossOrigin="anonymous"
+                referrerPolicy="no-referrer"
+              />
               {photo && photo.credits.length > 0 && (
                 // Wikimedia: author, licence, Commons. Google: the photographer(s) and the photo on Google Maps (both required).
                 <figcaption className="text-[11px] text-text-muted" data-testid={`place-photo-credit-${place.id}`}>

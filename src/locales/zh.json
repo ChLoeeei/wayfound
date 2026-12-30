@@ -191,7 +191,8 @@
       "transit": "公共交通约 {minutes} 分钟",
       "drive": "打车约 {minutes} 分钟",
       "estimated": "估算"
-    }
+    },
+    "dayLabel": "第 {day} 天"
   },
   "period": {
     "morning": "上午",
@@ -222,7 +223,10 @@
     "locked": "已锁定",
     "replace": "替换这个地点",
     "more": "更多操作",
-    "photoBy": "照片："
+    "photoBy": "照片：",
+    "moveToDay": "移到",
+    "enlargePhoto": "{name} 的照片，点击放大",
+    "showMore": "展开全文"
   },
   "search": {
     "title": "添加地点",

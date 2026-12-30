@@ -128,7 +128,7 @@ describe('browser: which photo a card shows', () => {
     expect(screen.getByTestId('photo').textContent).toBe('none');
     rerender(<Probe place={place()} provider="google" opened={true} />);
     await waitFor(() => expect(screen.getByTestId('photo').textContent).toBe('google https://lh3.googleusercontent.com/k'));
-    expect(String(fetchMock.mock.calls[1][0])).toContain('/api/place-photo/google?poiId=google%3Ak1');
+    expect(String((fetchMock.mock.calls as any)[1][0])).toContain('/api/place-photo/google?poiId=google%3Ak1');
   });
 
   it('a free trip never shows a Google photo, even opened', async () => {
@@ -138,7 +138,7 @@ describe('browser: which photo a card shows', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     await new Promise(r => setTimeout(r, 20));
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/place-photo/wiki');
+    expect(String((fetchMock.mock.calls as any)[0][0])).toContain('/api/place-photo/wiki');
     expect(screen.getByTestId('photo').textContent).toBe('none');
   });
 });

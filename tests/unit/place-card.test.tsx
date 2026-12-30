@@ -126,28 +126,29 @@ describe('PlaceCard', () => {
     expect(screen.queryByTestId('place-menu-p1')).toBeNull(); // the menu closes after an action
   });
 
-  it('shows slot picker when onChangeSlot is provided and selecting changes period', () => {
-    let nextPeriod: string | null = null;
+  it('"Move to" under "···" picks another day (periods change by dragging)', () => {
+    let nextDay: number | null = null;
     render(
       <Wrap>
         <PlaceCard
           {...baseProps}
-          period="morning"
-          onChangeSlot={p => {
-            nextPeriod = p;
+          dayNumber={1}
+          dayNumbers={[1, 2, 3]}
+          onMoveToDay={d => {
+            nextDay = d;
           }}
         />
       </Wrap>,
     );
-    // The slot picker is under "···"
     fireEvent.click(screen.getByTestId('place-more-p1'));
-    const picker = screen.getByTestId('place-slot-p1') as HTMLSelectElement;
-    expect(picker.value).toBe('morning');
-    fireEvent.change(picker, { target: { value: 'afternoon' } });
-    expect(nextPeriod).toBe('afternoon');
+    const picker = screen.getByTestId('place-day-p1') as HTMLSelectElement;
+    expect(picker.value).toBe('1');
+    expect([...picker.options].map(o => o.textContent)).toEqual(['Day 1', 'Day 2', 'Day 3']);
+    fireEvent.change(picker, { target: { value: '3' } });
+    expect(nextDay).toBe(3);
   });
 
-  it('one row of buttons outside (replace, expand, ···); image left only when there is one; one-line note, full note when expanded', () => {
+  it('one row of buttons outside (replace, ···); image left only when there is one; the photo or the note opens the details', () => {
     const place = { ...baseProps.place, aiNote: 'A long note about the place that goes on and on.', imageUrl: '' };
     const { rerender } = render(
       <Wrap>
@@ -155,10 +156,11 @@ describe('PlaceCard', () => {
       </Wrap>,
     );
     const actions = screen.getByTestId('place-actions-p1');
-    expect(actions.querySelectorAll(':scope > button, :scope > div > button').length).toBe(3);
+    expect(actions.querySelectorAll(':scope > button, :scope > div > button').length).toBe(2);
+    expect(screen.getByTestId('place-map-link-p1')).toBeInTheDocument(); // the map link is on the card itself, not in the menu
     expect(screen.queryByTestId('place-thumb-p1')).toBeNull(); // no image, no empty box
     expect(screen.getByTestId('place-note-p1').className).toMatch(/truncate/);
-    fireEvent.click(screen.getByTestId('place-expand-p1'));
+    fireEvent.click(screen.getByTestId('place-note-p1'));
     expect(screen.getByTestId('place-details-p1')).toHaveTextContent('A long note about the place');
     rerender(
       <Wrap>
@@ -166,6 +168,11 @@ describe('PlaceCard', () => {
       </Wrap>,
     );
     expect(screen.getByTestId('place-thumb-p1').className).toMatch(/w-24 h-24/);
+    // Details are open (from the note click above): the photo click closes them, the next one opens the large photo.
+    fireEvent.click(screen.getByTestId('place-thumb-p1'));
+    expect(screen.queryByTestId('place-details-p1')).toBeNull();
+    fireEvent.click(screen.getByTestId('place-thumb-p1'));
+    expect(screen.getByTestId('place-photo-p1')).toBeInTheDocument();
   });
 
   it('export / print mode has no buttons and no grip', () => {
