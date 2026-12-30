@@ -43,6 +43,19 @@ export interface PlanningInput {
   clarifications?: Record<string, string>;
   /** Flights / trains and the hotel (plan items 10–12); optional, kept with this trip only, never in memory. */
   logistics?: TripLogistics;
+  /** Places the user kept from Xiaohongshu screenshots / links, verified by search (plan Sprint 5). */
+  userCandidates?: UserCandidate[];
+}
+
+export interface UserCandidate {
+  name: string;
+  poiId: string;
+  lat: number;
+  lng: number;
+  type?: string;
+  hints: string[];
+  source: 'screenshot' | 'link';
+  mentions?: number;
 }
 
 /** One end of the trip: how and when the traveller arrives or leaves (local time at the destination). */

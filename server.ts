@@ -15,6 +15,9 @@ import { setGoogleUsageGate } from "./server/maps/google";
 import { GoogleContentUnavailableError, ShareUnavailableError, hydrateGoogleTrip, loadSharedTrip, shareTrip } from "./server/shares";
 import { googlePhoto, wikiPhoto } from "./server/placePhotos";
 import { FlightSearchUnavailableError, searchFlights } from "./server/flights";
+import { MAX_SCREENSHOTS, runXhsPipeline, type UserCandidate } from "./server/xhs";
+import { XhsLinkError, cacheNote, cachedNote, fetchNoteImages, fetchNotePage, findXhsUrl, parseNotePage, shareTitleOf } from "./server/xhsLink";
+import { decodeImageDataUrl, stripMetadata as stripImageMetadata } from "./server/photo";
 import { GoogleQuotaError } from "./server/maps/google";
 import { computeSourceAttributions, computeGroundingWarning } from "./server/tools/attributions";
 import { getLiveLibrary, lessonsForRequest } from "./server/experience/live";
@@ -69,6 +72,25 @@ function proxyAmapImageUrl(url: string | undefined): string | undefined {
   return url;
 }
 
+/** The user's Xiaohongshu places sent with a generation request: well-formed, verified ones only, at most 20. */
+function sanitizeCandidates(raw: unknown): UserCandidate[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw
+    .filter((c: any) => c && typeof c.name === "string" && typeof c.poiId === "string" && Number.isFinite(c.lat) && Number.isFinite(c.lng))
+    .slice(0, 20)
+    .map((c: any) => ({
+      name: String(c.name).slice(0, 80),
+      poiId: String(c.poiId).slice(0, 200),
+      lat: Number(c.lat),
+      lng: Number(c.lng),
+      type: typeof c.type === "string" ? c.type.slice(0, 30) : undefined,
+      hints: Array.isArray(c.hints) ? c.hints.filter((h: unknown) => typeof h === "string").map((h: string) => h.slice(0, 60)).slice(0, 5) : [],
+      source: c.source === "link" ? ("link" as const) : ("screenshot" as const),
+      mentions: Number.isFinite(c.mentions) ? Number(c.mentions) : 1,
+    }));
+  return out.length ? out : undefined;
+}
+
 /** Keeps only well-formed logistics fields from the request (times "HH:MM", known modes, short strings). */
 function sanitizeLogistics(raw: any): TripLogistics | undefined {
   if (!raw || typeof raw !== "object") return undefined;
@@ -100,7 +122,11 @@ async function startServer() {
 
   // One proxy hop (Render / Railway) in front of us: req.ip is the client's address, which the rate limiter keys on.
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  // 1 MB for JSON bodies, except the image routes, which parse with their own larger limit
+  // (a global parser runs first, so without the skip their limit never applied).
+  const LARGE_BODY_ROUTES = new Set(["/api/identify-photo", "/api/xhs/screenshots"]);
+  const smallJson = express.json({ limit: '1mb' });
+  app.use((req, res, next) => (LARGE_BODY_ROUTES.has(req.path) ? next() : smallJson(req, res, next)));
 
   // Daily caps on everything that calls the model or a map provider (server/rateLimit.ts):
   // per IP and site-wide, weighted by cost (generation 3, replan 2, the rest 1).
@@ -319,6 +345,7 @@ async function startServer() {
           language: language === 'en' || language === 'zh' ? language : undefined,
           // Flights / trains and hotel (items 10–11); validated loosely, kept with this trip only.
           logistics: sanitizeLogistics(logistics),
+          userCandidates: sanitizeCandidates((req.body as any).userCandidates),
         },
         { client: deepseek, trace, lessons, pois, recorder, signal, config: RUN_CONFIG, runBudget, mapProvider: route.provider },
       );
@@ -578,6 +605,67 @@ async function startServer() {
       if (error instanceof GoogleQuotaError) return res.json({ photo: null, reason: "quota" });
       console.error("[photos] google photo failed:", error?.message ?? error);
       res.json({ photo: null });
+    }
+  });
+
+  // Xiaohongshu (plan Sprint 5): screenshots and share links → verified candidate places.
+  const tripProviderFor = async (destination: string, given: unknown): Promise<MapProviderId> =>
+    isMapProviderId(given) ? given : (await chooseTripProvider(destination, { googleAllowed: FEATURES.googleMaps, peek: googlePeek })).provider;
+
+  app.post("/api/xhs/screenshots", limited(3), express.json({ limit: "40mb" }), async (req, res) => {
+    try {
+      const { images, destination, mapProvider } = req.body as { images?: unknown; destination?: unknown; mapProvider?: unknown };
+      if (!Array.isArray(images) || images.length === 0 || typeof destination !== "string" || !destination.trim()) {
+        return res.status(400).json({ error: "images and destination are required." });
+      }
+      if (images.length > MAX_SCREENSHOTS) return res.status(400).json({ error: `At most ${MAX_SCREENSHOTS} screenshots at a time.`, code: "too_many" });
+      // Decoded, checked and stripped in memory; never written anywhere.
+      const decoded = images.map(i => {
+        const { kind, bytes } = decodeImageDataUrl(String(i));
+        return { kind, bytes: stripImageMetadata(kind, bytes) };
+      });
+      const provider = await tripProviderFor(destination.trim(), mapProvider);
+      res.json({ ...(await runXhsPipeline(deepseek, { images: decoded, destination: destination.trim(), mapProvider: provider, source: "screenshot" })), mapProvider: provider });
+    } catch (error: any) {
+      if (error instanceof PhotoInputError) return res.status(400).json({ error: error.message, code: error.code });
+      console.error("Error reading screenshots:", error);
+      res.status(500).json({ error: "Failed to read the screenshots." });
+    }
+  });
+
+  app.post("/api/xhs/link", limited(3), async (req, res) => {
+    const { url, destination, mapProvider } = req.body as { url?: unknown; destination?: unknown; mapProvider?: unknown };
+    if (typeof url !== "string" || typeof destination !== "string" || !destination.trim()) return res.status(400).json({ error: "url and destination are required." });
+    // People paste the whole share text ("title… https://xhslink.com/o/… Copy and open rednote…").
+    const pasted = url.slice(0, 2000);
+    const link = findXhsUrl(pasted);
+    const title = shareTitleOf(pasted);
+    try {
+      if (!link) throw new XhsLinkError("not_xhs", "No xhslink.com / xiaohongshu.com / rednote.com link in the text.");
+      const provider = await tripProviderFor(destination.trim(), mapProvider);
+      let note;
+      try {
+        const page = await fetchNotePage(link);
+        note = parseNotePage(page.html, page.url);
+      } catch (err) {
+        // The note body needs a login (or is blocked): the share title often names the place, so use it.
+        if (err instanceof XhsLinkError && err.code !== "redirect_elsewhere" && err.code !== "not_xhs" && title.length >= 2) {
+          const result = await runXhsPipeline(deepseek, { images: [], noteText: title, destination: destination.trim(), mapProvider: provider, source: "link" });
+          return res.json({ ...result, mapProvider: provider, titleOnly: true });
+        }
+        throw err;
+      }
+      const cacheKey = `${note.noteId}|${provider}|${destination.trim()}`;
+      const hit = cachedNote(cacheKey);
+      if (hit) return res.json({ ...hit, mapProvider: provider, cached: true });
+      const images = await fetchNoteImages(note.imageUrls);
+      const result = await runXhsPipeline(deepseek, { images, noteText: `${note.title}\n${note.desc}`, destination: destination.trim(), mapProvider: provider, source: "link" });
+      cacheNote(cacheKey, result);
+      res.json({ ...result, mapProvider: provider });
+    } catch (error: any) {
+      if (error instanceof XhsLinkError) return res.status(422).json({ error: error.message, code: `xhs_${error.code}` });
+      console.error("Error reading a Xiaohongshu link:", error);
+      res.status(500).json({ error: "Failed to read the link." });
     }
   });
 

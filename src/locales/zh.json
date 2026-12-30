@@ -97,13 +97,6 @@
       "pet": "携带宠物"
     },
     "budgetTitle": "预算（每人每天）",
-    "budgetPresets": {
-      "economy": "经济",
-      "comfort": "舒适",
-      "premium": "品质",
-      "luxury": "宽裕",
-      "custom": "自定义"
-    },
     "budgetMin": "最低",
     "budgetMax": "最高",
     "budgetUnit": "/ 人 · 天",
@@ -490,5 +483,32 @@
     "priceAt": "价格查询于 {time}，以实际为准。",
     "view": "查看",
     "choose": "选这个"
+  },
+  "xhs": {
+    "importTitle": "从小红书导入",
+    "chooseScreenshots": "选截图（最多 {max} 张）",
+    "linkPlaceholder": "粘贴小红书笔记链接",
+    "read": "读取",
+    "needDestination": "先填目的地。",
+    "fromScreenshots": "来自你的截图",
+    "fromLink": "来自你的小红书链接",
+    "readingScreenshots_one": "正在读 {count} 张截图…",
+    "readingScreenshots_other": "正在读 {count} 张截图…",
+    "readingLink": "正在读这篇笔记…",
+    "none": "里面没有找到地点。",
+    "addTo": "加到",
+    "add": "添加",
+    "mentions_one": "提到 1 次",
+    "mentions_other": "提到 {count} 次",
+    "unverified": "地图上没找到（不会排进行程）：",
+    "dismiss": "关闭",
+    "errors": {
+      "unreadable": "这篇笔记读不到（链接过期、不公开或被拦截），请改发截图。",
+      "elsewhere": "这个链接跳到了小红书以外的网站，没有打开。请改发截图。",
+      "tooMany": "一次最多 9 张截图。",
+      "login": "小红书要登录才能看这篇笔记，请改发截图。",
+      "notXhs": "这段文字里没有小红书链接。"
+    },
+    "titleOnly": "小红书要登录才能看这篇笔记，所以只根据分享标题找了地点。想要完整内容请发截图。"
   }
 }

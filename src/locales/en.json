@@ -97,13 +97,6 @@
       "pet": "Pet friendly"
     },
     "budgetTitle": "Budget per person per day",
-    "budgetPresets": {
-      "economy": "Economy",
-      "comfort": "Comfort",
-      "premium": "Premium",
-      "luxury": "Luxury",
-      "custom": "Custom"
-    },
     "budgetMin": "From",
     "budgetMax": "To",
     "budgetUnit": "/ person · day",
@@ -490,5 +483,32 @@
     "priceAt": "Price as of {time}; may change.",
     "view": "View",
     "choose": "Choose"
+  },
+  "xhs": {
+    "importTitle": "From Xiaohongshu",
+    "chooseScreenshots": "Screenshots (up to {max})",
+    "linkPlaceholder": "Paste a Xiaohongshu note link",
+    "read": "Read",
+    "needDestination": "Enter the destination first.",
+    "fromScreenshots": "From your screenshots",
+    "fromLink": "From your Xiaohongshu link",
+    "readingScreenshots_one": "Reading {count} screenshot…",
+    "readingScreenshots_other": "Reading {count} screenshots…",
+    "readingLink": "Reading the note…",
+    "none": "No places found in it.",
+    "addTo": "Add to",
+    "add": "Add",
+    "mentions_one": "mentioned once",
+    "mentions_other": "mentioned {count}×",
+    "unverified": "Not found on the map (not planned):",
+    "dismiss": "Close",
+    "errors": {
+      "unreadable": "This note can't be read (old link, private, or blocked). Send screenshots of it instead.",
+      "elsewhere": "That link leads off Xiaohongshu, so it wasn't opened. Send screenshots instead.",
+      "tooMany": "Up to 9 screenshots at a time.",
+      "login": "Xiaohongshu needs a login to show this note. Send screenshots of it instead.",
+      "notXhs": "No Xiaohongshu link found in that text."
+    },
+    "titleOnly": "Xiaohongshu needs a login to show this note, so only its share title was used. For the full note, send screenshots."
   }
 }

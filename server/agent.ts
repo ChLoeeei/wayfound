@@ -5,6 +5,7 @@ import { parseLngLat } from './tools/provider';
 import type { MapProviderId } from './maps';
 import type { TripLogistics } from '../src/types';
 import { computeTripWindows } from './logistics';
+import { candidatesAsPois, markFromUser, userCandidatesBlock, type UserCandidate } from './xhs';
 import { annotateHours, checkPlan, dayDate, poiFor, type PlanIssue } from './planCheck';
 import { repackTimes } from '../src/lib/schedule';
 import { normalizePlaceType } from '../src/lib/placeTypes';
@@ -157,6 +158,8 @@ export interface PlanningRequest {
    * Absent in the eval harness, which keeps its prompts unchanged.
    */
   logistics?: TripLogistics;
+  /** Places the user collected from Xiaohongshu screenshots / links, already verified (plan Sprint 5). */
+  userCandidates?: UserCandidate[];
 }
 
 const LANGUAGE_LINE: Record<'en' | 'zh', string> = {
@@ -428,6 +431,8 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
   const segmented = isSegmented(req);
   const userPrompt = buildUserPrompt(req);
   const ctx = new ToolContext(req.destination, opts.config, opts.mapProvider);
+  // The user's verified places count as searched places of this run (grounding check, positions).
+  if (req.userCandidates?.length) ctx.rememberPois(candidatesAsPois(req.userCandidates));
   if (opts.runBudget?.maxToolCalls) ctx.beforeHooks.push(toolCallBudgetHook(opts.runBudget.maxToolCalls));
   const maxPromptTokens = opts.runBudget?.maxPromptTokens ?? 0;
   let promptTokensSpent = 0;
@@ -1026,6 +1031,9 @@ async function regroundPlaces(
     const already = known();
     if (already) {
       if (!p.poiId) p.poiId = already.id;
+      // The position comes from the search result, not from the model's copy of it.
+      const [lng0, lat0] = (already.location || '').split(',').map(Number);
+      if (Number.isFinite(lat0) && Number.isFinite(lng0)) p.coordinates = { lat: lat0, lng: lng0 };
       continue;
     }
     if (searches >= MAX_REGROUND_SEARCHES) {
@@ -1112,6 +1120,9 @@ export function buildUserPrompt(req: PlanningRequest): string {
   if (req.memoryContext) {
     lines.push('', req.memoryContext);
   }
+  if (req.userCandidates?.length) {
+    lines.push('', userCandidatesBlock(req.userCandidates));
+  }
   if (req.logistics) {
     lines.push('', 'Arrival, departure and hotel (follow these when placing stops on the first and last day):');
     for (const l of computeTripWindows(req.logistics, req.days).promptLines) lines.push(`- ${l}`);
@@ -1158,6 +1169,7 @@ export async function generateItinerary(req: PlanningRequest, opts: RunAgentOpti
     });
     // Plan check inside the run (plan item 24): re-search, check the rules, one repair, re-check.
     if (ctxRef && opts.planCheck !== false) itinerary = await checkAndRepair(itinerary as Record<string, any>, req, opts, ctxRef);
+    if (req.userCandidates?.length) markFromUser(itinerary, req.userCandidates);
     rec?.final({ finalStep: marks.finalStep ?? null, itinerary });
     void rec?.finish('ok');
     return itinerary;

@@ -15,9 +15,8 @@ import { diffDays } from './PlanningForm';
 import { insertPlace } from '../lib/itineraryOps';
 import { type ChatTurn, type EditPlan, type ReplanResponse, firstTargetDay, namesOfSlots, newTurn, pushHistory, replacePlan, toggleLock } from '../lib/editFlow';
 import { downloadAsPng } from '../lib/export';
-import { identifyPhotoRequest, placeFromCandidate, prepareImage } from '../lib/photo';
+import { candidateToPlace, readLink, readScreenshots, xhsErrorKey, type XhsCandidate, type XhsResult, type XhsState } from '../lib/xhs';
 import { apiErrorFrom, describeApiError } from '../lib/apiError';
-import type { PhotoCandidate, PhotoState } from '../lib/photoTypes';
 import { loginWithGoogle, logout, saveItinerary, shareItinerary, onAuthStateChanged } from '../supabase';
 import type { User } from '@supabase/supabase-js';
 import {
@@ -106,7 +105,7 @@ export default function ItineraryApp() {
   const [history, setHistory] = useState<Itinerary[]>([]);
   const [changedPlaceIds, setChangedPlaceIds] = useState<string[]>([]);
   const [editBusy, setEditBusy] = useState(false);
-  const [photo, setPhoto] = useState<PhotoState | null>(null);
+  const [xhs, setXhs] = useState<XhsState | null>(null);
   const itineraryRef = useRef<Itinerary | null>(null);
   // The generation / replan request in flight. Starting a new one aborts it:
   // the server then cancels that run (its pending tool calls are logged as
@@ -222,6 +221,7 @@ export default function ItineraryApp() {
           language: lang,
           useLibrary: libraryOn,
           ...(input.logistics ? { logistics: input.logistics } : {}),
+          ...(input.userCandidates?.length ? { userCandidates: input.userCandidates } : {}),
         }),
       });
 
@@ -384,33 +384,33 @@ export default function ItineraryApp() {
     });
   };
 
-  // ---- Photo input (feature D) ----
-  const handlePhotoFile = async (file: File) => {
-    const current = itineraryRef.current;
-    if (!current) return;
-    const preview = URL.createObjectURL(file);
-    setPhoto({ status: 'preparing', preview });
-    let image: string;
+  // ---- Xiaohongshu screenshots and links on an existing trip (plan Sprint 5; the camera button) ----
+  const readXhs = async (source: 'screenshot' | 'link', work: () => Promise<XhsResult>, count?: number) => {
+    setXhs({ status: 'reading', source, count });
     try {
-      image = await prepareImage(file);
-    } catch (err: any) {
-      const code = ['type', 'size', 'decode'].includes(err?.message) ? err.message : 'decode';
-      setPhoto({ status: 'failed', preview, error: t(`photo.errors.${code}`) });
-      return;
-    }
-    setPhoto({ status: 'identifying', preview: image });
-    try {
-      const result = await identifyPhotoRequest(image, current.destination, lang, current.mapProvider);
-      setPhoto({ status: 'ready', preview: image, result });
-    } catch (err: any) {
-      setPhoto({ status: 'failed', preview: image, error: t('photo.errors.request', { error: describeApiError(err, t) }) });
+      setXhs({ status: 'ready', source, result: await work() });
+    } catch (err) {
+      const key = xhsErrorKey(err);
+      setXhs({ status: 'failed', source, error: key ? t(key) : describeApiError(err, t) });
     }
   };
-
-  const handlePhotoAdd = async (candidate: PhotoCandidate, dayNumber: number, period: SlotPeriod) => {
+  const handleXhsFiles = (files: File[]) => {
+    const current = itineraryRef.current;
+    if (!current || files.length === 0) return;
+    void readXhs('screenshot', () => readScreenshots(files, current.destination, current.mapProvider), files.length);
+  };
+  const handleXhsLink = (url: string) => {
     const current = itineraryRef.current;
     if (!current) return;
-    const place = placeFromCandidate(candidate, photo?.result?.identified?.placeType);
+    setMessages(prev => [...prev, newTurn('user', url)]);
+    void readXhs('link', () => readLink(url, current.destination, current.mapProvider));
+  };
+
+  /** Adds a verified place to a day (positions from the search), then re-packs times like any edit. */
+  const handleXhsAdd = async (candidate: XhsCandidate, dayNumber: number, period: SlotPeriod) => {
+    const current = itineraryRef.current;
+    if (!current || !candidate.poi) return;
+    const place = candidateToPlace(candidate);
     const inserted = insertPlace(current, place, dayNumber, period);
     setEditBusy(true);
     try {
@@ -426,7 +426,8 @@ export default function ItineraryApp() {
       setSelectedPlaceId(place.id);
       setActiveDay(dayNumber);
       say(t('photo.added', { name: candidate.name, day: dayNumber, period: t(`period.${period}`) }), 'done');
-      setPhoto(null);
+      // Take the added one off the list; the rest stay available.
+      setXhs(prev => (prev?.status === 'ready' ? { ...prev, result: { ...prev.result, verified: prev.result.verified.filter(c => c.key !== candidate.key) } } : prev));
     } finally {
       setEditBusy(false);
     }
@@ -628,10 +629,11 @@ export default function ItineraryApp() {
           messages={messages}
           onSendMessage={handleSendMessage}
           editBusy={editBusy}
-          photo={photo}
-          onPhotoFile={handlePhotoFile}
-          onPhotoAdd={handlePhotoAdd}
-          onPhotoDismiss={() => setPhoto(null)}
+          xhs={xhs}
+          onXhsFiles={handleXhsFiles}
+          onXhsLink={handleXhsLink}
+          onXhsAdd={handleXhsAdd}
+          onXhsDismiss={() => setXhs(null)}
           activeDay={activeDay}
         />
 

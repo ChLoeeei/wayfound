@@ -6,11 +6,13 @@ import {
   SpecialNeed,
   Vibe,
   TripLogistics,
+  UserCandidate,
 } from '../types';
 import { Calendar, Loader2, Navigation, Users } from 'lucide-react';
 import { emptyMemory, type TravelMemory } from '../lib/memory';
 import { useT } from '../i18n';
 import LogisticsFields from './LogisticsFields';
+import XhsImport from './XhsImport';
 
 interface PlanningFormProps {
   loading: boolean;
@@ -23,22 +25,7 @@ export const VIBES: Vibe[] = ['nature', 'culture', 'food', 'shopping', 'leisure'
 export const GROUP_TYPES: GroupType[] = ['solo', 'couple', 'family', 'friends'];
 export const SPECIAL_NEEDS: SpecialNeed[] = ['accessibility', 'vegetarian', 'baby', 'pet'];
 
-/**
- * Budget presets, ¥ per person per day (the unit the plan, the day totals and
- * the eval use). One tap picks a range; the two fields below can then be
- * typed freely, which turns the choice into "custom".
- */
-export const BUDGET_PRESETS = [
-  { id: 'economy', min: 150, max: 400 },
-  { id: 'comfort', min: 400, max: 900 },
-  { id: 'premium', min: 900, max: 2000 },
-  { id: 'luxury', min: 2000, max: 5000 },
-] as const;
 const DEFAULT_BUDGET = { min: 400, max: 900 };
-
-export function budgetPresetOf(b: BudgetRange): (typeof BUDGET_PRESETS)[number]['id'] | 'custom' {
-  return BUDGET_PRESETS.find(p => p.min === b.min && p.max === b.max)?.id ?? 'custom';
-}
 
 /** Typed field value → whole yuan, or NaN while the field is empty / not a number. */
 const parseYuan = (s: string) => (s.trim() === '' ? NaN : Math.round(Number(s)));
@@ -112,19 +99,15 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
   const [budget, setBudget] = useState<BudgetRange>(() => memory.lastBudget ?? DEFAULT_BUDGET);
   // Flights / trains and hotel (plan item 10): this trip only, never remembered.
   const [logistics, setLogistics] = useState<TripLogistics>({});
+  const [userCandidates, setUserCandidates] = useState<UserCandidate[]>([]);
   // What the two fields show while typing (may be empty or invalid for a moment).
   const [budgetText, setBudgetText] = useState(() => ({ min: String(budget.min), max: String(budget.max) }));
-  const pickBudget = (b: BudgetRange) => {
-    setBudget(b);
-    setBudgetText({ min: String(b.min), max: String(b.max) });
-  };
   const typeBudget = (which: 'min' | 'max', text: string) => {
     const next = { ...budgetText, [which]: text };
     setBudgetText(next);
     setBudget({ min: parseYuan(next.min), max: parseYuan(next.max) });
   };
   const budgetOk = isBudgetValid(budget);
-  const preset = budgetPresetOf(budget);
   const [specialNeeds, setSpecialNeeds] = useState<SpecialNeed[]>(() => [...memory.specialNeeds]);
 
   const days = useMemo(() => diffDays(startDate, endDate), [startDate, endDate]);
@@ -139,6 +122,7 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
     budget,
     specialNeeds,
     logistics,
+    ...(userCandidates.length ? { userCandidates } : {}),
   };
 
   const valid = isPlanningInputValid(input);
@@ -228,9 +212,6 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
         </p>
       )}
 
-      {/* Transport and hotel, right under the dates (plan item 10) */}
-      <LogisticsFields destination={destination.trim()} startDate={startDate} endDate={endDate} value={logistics} onChange={setLogistics} />
-
       {/* People + Group Type */}
       <div className="grid grid-cols-5 gap-3">
         <div className="col-span-2">
@@ -275,20 +256,10 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
         </div>
       </div>
 
-      {/* Budget: presets first, then free typing (plan, 12 月 31 日 — no sliders) */}
+      {/* Budget: two typed amounts, ¥ per person per day (no sliders, no presets) */}
       <div>
         <span className={LABEL}>{t('form.budgetTitle')}</span>
-        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('form.budgetTitle')}>
-          {BUDGET_PRESETS.map(p => (
-            <Chip key={p.id} active={preset === p.id} onClick={() => pickBudget({ min: p.min, max: p.max })} testId={`budget-preset-${p.id}`}>
-              {t(`form.budgetPresets.${p.id}`)} · ¥{p.min}–{p.max}
-            </Chip>
-          ))}
-          <Chip active={preset === 'custom'} onClick={() => document.getElementById('budget-min-input')?.focus()} testId="budget-preset-custom">
-            {t('form.budgetPresets.custom')}
-          </Chip>
-        </div>
-        <div className="mt-2 flex items-center gap-2">
+        <div className="flex items-center gap-2">
           <label className="relative flex-1">
             <span className="sr-only">{t('form.budgetMin')}</span>
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-sm">¥</span>
@@ -329,6 +300,12 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
           </p>
         )}
       </div>
+
+      {/* Places from Xiaohongshu screenshots or a note link (plan Sprint 5) */}
+      <XhsImport destination={destination} onChange={setUserCandidates} />
+
+      {/* Transport and hotel (plan item 10) */}
+      <LogisticsFields destination={destination.trim()} startDate={startDate} endDate={endDate} value={logistics} onChange={setLogistics} />
 
       {/* Special needs */}
       <div>

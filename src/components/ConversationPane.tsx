@@ -3,9 +3,9 @@ import { Camera, ArrowRight, Loader2 } from 'lucide-react';
 import type { ClarificationQuestion, Itinerary, PlanningInput, SlotPeriod } from '../types';
 import type { TravelMemory } from '../lib/memory';
 import type { ChatTurn } from '../lib/editFlow';
-import type { PhotoCandidate, PhotoState } from '../lib/photoTypes';
 import { ACCEPTED_TYPES } from '../lib/photo';
-import PhotoCandidatesCard from './PhotoCandidatesCard';
+import { MAX_SCREENSHOTS, findXhsUrl, type XhsCandidate, type XhsState } from '../lib/xhs';
+import XhsCandidatesCard from './XhsCandidatesCard';
 import { useT } from '../i18n';
 import PlanningForm, { diffDays } from './PlanningForm';
 import AIClarification from './AIClarification';
@@ -29,11 +29,12 @@ interface ConversationPaneProps {
   onSendMessage?: (text: string) => void;
   /** True while an edit is being parsed or replanned. */
   editBusy?: boolean;
-  /** Photo input (feature D). */
-  photo?: PhotoState | null;
-  onPhotoFile?: (file: File) => void;
-  onPhotoAdd?: (candidate: PhotoCandidate, dayNumber: number, period: SlotPeriod) => void;
-  onPhotoDismiss?: () => void;
+  /** Xiaohongshu screenshots (camera button, up to 9) and links pasted in the box (plan Sprint 5). */
+  xhs?: XhsState | null;
+  onXhsFiles?: (files: File[]) => void;
+  onXhsLink?: (url: string) => void;
+  onXhsAdd?: (candidate: XhsCandidate, dayNumber: number, period: SlotPeriod) => void;
+  onXhsDismiss?: () => void;
   activeDay?: number;
 }
 
@@ -66,10 +67,11 @@ export default function ConversationPane({
   messages = [],
   onSendMessage,
   editBusy = false,
-  photo,
-  onPhotoFile,
-  onPhotoAdd,
-  onPhotoDismiss,
+  xhs,
+  onXhsFiles,
+  onXhsLink,
+  onXhsAdd,
+  onXhsDismiss,
   activeDay,
 }: ConversationPaneProps) {
   const t = useT();
@@ -80,8 +82,8 @@ export default function ConversationPane({
   useEffect(() => {
     const el = scrollRef.current;
     if (el && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
-  }, [messages.length, editBusy, stage, photo?.status]);
-  const canPhoto = !!itinerary && stage === 'ready' && !!onPhotoFile;
+  }, [messages.length, editBusy, stage, xhs?.status]);
+  const canPhoto = !!itinerary && stage === 'ready' && !!onXhsFiles;
   const generating = stage === 'generating' || (stage === 'clarifying' && clarifyQuestions.length === 0);
   const showForm = !input || formOpen;
   const canEdit = !!itinerary && stage === 'ready' && !!onSendMessage;
@@ -89,7 +91,10 @@ export default function ConversationPane({
   const send = () => {
     const text = draft.trim();
     if (!text || !canEdit || editBusy) return;
-    onSendMessage!(text);
+    // A Xiaohongshu link is read for places, not treated as an edit request.
+    const xhsUrl = onXhsLink ? findXhsUrl(text) : null;
+    if (xhsUrl) onXhsLink!(text);
+    else onSendMessage!(text);
     setDraft('');
   };
 
@@ -174,13 +179,14 @@ export default function ConversationPane({
         </ol>
       )}
 
-      {photo && itinerary && (
-        <PhotoCandidatesCard
-          photo={photo}
+      {xhs && itinerary && (
+        <XhsCandidatesCard
+          state={xhs}
+          mode="add"
           availableDays={itinerary.days.map(d => d.dayNumber)}
           defaultDay={activeDay ?? itinerary.days[0]?.dayNumber ?? 1}
-          onAdd={(c, d, p) => onPhotoAdd?.(c, d, p)}
-          onDismiss={() => onPhotoDismiss?.()}
+          onAdd={(c, d, p) => onXhsAdd?.(c, d, p)}
+          onDismiss={() => onXhsDismiss?.()}
           busy={editBusy}
         />
       )}
@@ -207,18 +213,19 @@ export default function ConversationPane({
         <input
           ref={fileRef}
           type="file"
+          multiple
           accept={ACCEPTED_TYPES.join(',')}
           className="hidden"
           data-testid="photo-input"
           onChange={e => {
-            const f = e.target.files?.[0];
-            if (f && onPhotoFile) onPhotoFile(f);
+            const files = [...(e.target.files ?? [])].slice(0, MAX_SCREENSHOTS);
+            if (files.length && onXhsFiles) onXhsFiles(files);
             e.target.value = '';
           }}
         />
         <button
           type="button"
-          disabled={!canPhoto || editBusy || photo?.status === 'preparing' || photo?.status === 'identifying'}
+          disabled={!canPhoto || editBusy || xhs?.status === 'reading'}
           aria-label={t('conversation.addPhoto')}
           title={canPhoto ? t('conversation.addPhoto') : t('conversation.photoDisabledHint')}
           data-testid="photo-button"

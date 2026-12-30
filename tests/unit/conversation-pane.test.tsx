@@ -71,20 +71,31 @@ describe('ConversationPane edits', () => {
     expect(screen.getByTestId('message-input')).toBeDisabled();
   });
 
-  it('enables the photo button only once a plan exists and a handler is given, and forwards the file', () => {
-    const files: string[] = [];
-    renderPane({ onSendMessage: () => {}, onPhotoFile: f => files.push(f.name) });
-    const button = screen.getByTestId('photo-button');
-    expect(button).not.toBeDisabled();
+  it('the camera takes up to 9 Xiaohongshu screenshots once a plan exists (plan Sprint 5)', () => {
+    const batches: string[][] = [];
+    renderPane({ onSendMessage: () => {}, onXhsFiles: fs => batches.push(fs.map(f => f.name)) });
+    expect(screen.getByTestId('photo-button')).not.toBeDisabled();
     const input = screen.getByTestId('photo-input') as HTMLInputElement;
+    expect(input.multiple).toBe(true);
     expect(input.accept).toContain('image/jpeg');
-    const file = new File(['x'], 'temple.jpg', { type: 'image/jpeg' });
-    fireEvent.change(input, { target: { files: [file] } });
-    expect(files).toEqual(['temple.jpg']);
+    const files = Array.from({ length: 11 }, (_, i) => new File(['x'], `s${i}.jpg`, { type: 'image/jpeg' }));
+    fireEvent.change(input, { target: { files } });
+    expect(batches[0]).toHaveLength(9);
   });
 
-  it('renders the photo card when a photo is in progress', () => {
-    renderPane({ onSendMessage: () => {}, onPhotoFile: () => {}, photo: { status: 'identifying', preview: 'x' } });
-    expect(screen.getByTestId('photo-card')).toBeInTheDocument();
+  it('a pasted Xiaohongshu link is read for places instead of being sent as an edit', () => {
+    const links: string[] = [];
+    const edits: string[] = [];
+    renderPane({ onSendMessage: t => edits.push(t), onXhsLink: u => links.push(u) });
+    const box = screen.getByTestId('message-input');
+    fireEvent.change(box, { target: { value: '看看这篇 http://xhslink.com/a/AbC123 好不好' } });
+    fireEvent.submit(box.closest('form')!);
+    expect(links).toEqual(['看看这篇 http://xhslink.com/a/AbC123 好不好']);
+    expect(edits).toEqual([]);
+  });
+
+  it('renders the Xiaohongshu card while reading', () => {
+    renderPane({ onSendMessage: () => {}, onXhsFiles: () => {}, xhs: { status: 'reading', source: 'screenshot', count: 3 } });
+    expect(screen.getByTestId('xhs-reading')).toBeInTheDocument();
   });
 });
