@@ -21,9 +21,25 @@ export const VIBES: Vibe[] = ['nature', 'culture', 'food', 'shopping', 'leisure'
 export const GROUP_TYPES: GroupType[] = ['solo', 'couple', 'family', 'friends'];
 export const SPECIAL_NEEDS: SpecialNeed[] = ['accessibility', 'vegetarian', 'baby', 'pet'];
 
-const BUDGET_MIN = 100;
-const BUDGET_MAX = 5000;
-const BUDGET_STEP = 100;
+/**
+ * Budget presets, ¥ per person per day (the unit the plan, the day totals and
+ * the eval use). One tap picks a range; the two fields below can then be
+ * typed freely, which turns the choice into "custom".
+ */
+export const BUDGET_PRESETS = [
+  { id: 'economy', min: 150, max: 400 },
+  { id: 'comfort', min: 400, max: 900 },
+  { id: 'premium', min: 900, max: 2000 },
+  { id: 'luxury', min: 2000, max: 5000 },
+] as const;
+const DEFAULT_BUDGET = { min: 400, max: 900 };
+
+export function budgetPresetOf(b: BudgetRange): (typeof BUDGET_PRESETS)[number]['id'] | 'custom' {
+  return BUDGET_PRESETS.find(p => p.min === b.min && p.max === b.max)?.id ?? 'custom';
+}
+
+/** Typed field value → whole yuan, or NaN while the field is empty / not a number. */
+const parseYuan = (s: string) => (s.trim() === '' ? NaN : Math.round(Number(s)));
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -91,7 +107,20 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
   const [vibes, setVibes] = useState<Vibe[]>(() =>
     memory.preferredVibes.length > 0 ? memory.preferredVibes.slice(0, 3) : ['food'],
   );
-  const [budget, setBudget] = useState<BudgetRange>(() => memory.lastBudget ?? { min: 300, max: 1500 });
+  const [budget, setBudget] = useState<BudgetRange>(() => memory.lastBudget ?? DEFAULT_BUDGET);
+  // What the two fields show while typing (may be empty or invalid for a moment).
+  const [budgetText, setBudgetText] = useState(() => ({ min: String(budget.min), max: String(budget.max) }));
+  const pickBudget = (b: BudgetRange) => {
+    setBudget(b);
+    setBudgetText({ min: String(b.min), max: String(b.max) });
+  };
+  const typeBudget = (which: 'min' | 'max', text: string) => {
+    const next = { ...budgetText, [which]: text };
+    setBudgetText(next);
+    setBudget({ min: parseYuan(next.min), max: parseYuan(next.max) });
+  };
+  const budgetOk = isBudgetValid(budget);
+  const preset = budgetPresetOf(budget);
   const [specialNeeds, setSpecialNeeds] = useState<SpecialNeed[]>(() => [...memory.specialNeeds]);
 
   const days = useMemo(() => diffDays(startDate, endDate), [startDate, endDate]);
@@ -238,37 +267,59 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
         </div>
       </div>
 
-      {/* Budget */}
+      {/* Budget: presets first, then free typing (plan, 12 月 31 日 — no sliders) */}
       <div>
-        <span className={LABEL}>{t('form.budget', { min: budget.min, max: budget.max })}</span>
-        <div className="space-y-2 px-1">
-          <input
-            type="range"
-            min={BUDGET_MIN}
-            max={BUDGET_MAX}
-            step={BUDGET_STEP}
-            value={budget.min}
-            onChange={e => {
-              const v = parseInt(e.target.value);
-              setBudget(b => ({ min: v, max: Math.max(v, b.max) }));
-            }}
-            data-testid="field-budget-min"
-            className="w-full accent-accent"
-          />
-          <input
-            type="range"
-            min={BUDGET_MIN}
-            max={BUDGET_MAX}
-            step={BUDGET_STEP}
-            value={budget.max}
-            onChange={e => {
-              const v = parseInt(e.target.value);
-              setBudget(b => ({ min: Math.min(b.min, v), max: v }));
-            }}
-            data-testid="field-budget-max"
-            className="w-full accent-accent"
-          />
+        <span className={LABEL}>{t('form.budgetTitle')}</span>
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('form.budgetTitle')}>
+          {BUDGET_PRESETS.map(p => (
+            <Chip key={p.id} active={preset === p.id} onClick={() => pickBudget({ min: p.min, max: p.max })} testId={`budget-preset-${p.id}`}>
+              {t(`form.budgetPresets.${p.id}`)} · ¥{p.min}–{p.max}
+            </Chip>
+          ))}
+          <Chip active={preset === 'custom'} onClick={() => document.getElementById('budget-min-input')?.focus()} testId="budget-preset-custom">
+            {t('form.budgetPresets.custom')}
+          </Chip>
         </div>
+        <div className="mt-2 flex items-center gap-2">
+          <label className="relative flex-1">
+            <span className="sr-only">{t('form.budgetMin')}</span>
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-sm">¥</span>
+            <input
+              id="budget-min-input"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              step={50}
+              value={budgetText.min}
+              onChange={e => typeBudget('min', e.target.value)}
+              placeholder={t('form.budgetMin')}
+              data-testid="field-budget-min"
+              className="w-full bg-surface border border-border-strong rounded-lg py-2.5 pl-7 pr-3 text-sm focus:outline-none focus:border-accent"
+            />
+          </label>
+          <span className="text-text-muted">–</span>
+          <label className="relative flex-1">
+            <span className="sr-only">{t('form.budgetMax')}</span>
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-sm">¥</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              step={50}
+              value={budgetText.max}
+              onChange={e => typeBudget('max', e.target.value)}
+              placeholder={t('form.budgetMax')}
+              data-testid="field-budget-max"
+              className="w-full bg-surface border border-border-strong rounded-lg py-2.5 pl-7 pr-3 text-sm focus:outline-none focus:border-accent"
+            />
+          </label>
+          <span className="text-[12px] text-text-muted whitespace-nowrap">{t('form.budgetUnit')}</span>
+        </div>
+        {!budgetOk && (
+          <p className="m-0 mt-1.5 text-[12px] text-delete" data-testid="budget-error">
+            {t('form.budgetInvalid')}
+          </p>
+        )}
       </div>
 
       {/* Special needs */}

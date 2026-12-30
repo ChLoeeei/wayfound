@@ -191,7 +191,10 @@ export function toolSpec(name: string): ToolSpec | undefined {
 
 /** Which configurations a tool is on in is decided by the plugins (server/config.ts). */
 
-/** Every host any registered tool may contact. */
+/** Hosts the server's other outside calls may contact (place photos, plan item 46). */
+export const OTHER_ALLOWED_HOSTS = ['en.wikipedia.org', 'zh.wikipedia.org', 'commons.wikimedia.org'];
+
+/** Every host any registered tool, or the place-photo lookup, may contact. */
 export function allowedToolHosts(): Set<string> {
-  return new Set(TOOL_SPECS.flatMap(s => s.hosts));
+  return new Set([...TOOL_SPECS.flatMap(s => s.hosts), ...OTHER_ALLOWED_HOSTS]);
 }

@@ -81,7 +81,7 @@ export default function AgentPanel({
   return (
     <aside
       aria-label={t('panel.title')}
-      className="[flex:1.4_1_320px] min-w-0 bg-surface border border-border rounded-[14px] p-4 md:p-[18px] flex flex-col gap-3.5"
+      className="[flex:1.4_1_320px] min-w-0 bg-surface border border-border rounded-[14px] p-4 md:p-[18px] flex flex-col gap-3.5 lg:h-full lg:min-h-0 lg:overflow-y-auto print:hidden"
       data-testid="agent-panel"
     >
       <div className="flex items-center justify-between">

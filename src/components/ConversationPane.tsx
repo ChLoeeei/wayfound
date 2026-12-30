@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Camera, ArrowRight, Loader2 } from 'lucide-react';
 import type { ClarificationQuestion, Itinerary, PlanningInput, SlotPeriod } from '../types';
 import type { TravelMemory } from '../lib/memory';
@@ -75,6 +75,12 @@ export default function ConversationPane({
   const t = useT();
   const [draft, setDraft] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Keep the newest turn in view as the conversation grows (desktop scroll area; a no-op on phones).
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
+  }, [messages.length, editBusy, stage, photo?.status]);
   const canPhoto = !!itinerary && stage === 'ready' && !!onPhotoFile;
   const generating = stage === 'generating' || (stage === 'clarifying' && clarifyQuestions.length === 0);
   const showForm = !input || formOpen;
@@ -90,7 +96,7 @@ export default function ConversationPane({
   return (
     <section
       aria-label={t('conversation.title')}
-      className="[flex:1_1_280px] min-w-0 bg-surface border border-border rounded-[14px] p-4 md:p-[18px] flex flex-col gap-3"
+      className="[flex:1_1_280px] min-w-0 bg-surface border border-border rounded-[14px] p-4 md:p-[18px] flex flex-col gap-3 lg:h-full lg:min-h-0 print:hidden"
       data-testid="conversation-pane"
     >
       <div className="flex items-center justify-between gap-2">
@@ -107,6 +113,8 @@ export default function ConversationPane({
         )}
       </div>
 
+      {/* The conversation scrolls on its own on desktop; the input below stays in place. */}
+      <div ref={scrollRef} className="flex flex-col gap-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:-mr-2 lg:pr-2" data-testid="conversation-scroll">
       {!input && <div className={ASSISTANT_BUBBLE}>{t('conversation.planFirst')}</div>}
 
       {showForm && (
@@ -184,10 +192,12 @@ export default function ConversationPane({
         </div>
       )}
 
-      <div className="flex-1" />
+      </div>
 
+      {/* Phones: pinned to the bottom of the screen (the page scrolls under it). Desktop: the bottom of the left column. */}
+      <div className="fixed inset-x-0 bottom-0 z-[1100] bg-surface border-t border-border px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:z-auto lg:border-0 lg:p-0 lg:bg-transparent print:hidden" data-testid="message-bar">
       <form
-        className={`flex items-center gap-2 border border-border-strong rounded-xl p-1.5 ${canEdit ? '' : 'opacity-70'}`}
+        className={`flex items-center gap-2 border border-border-strong rounded-xl p-1.5 bg-surface ${canEdit ? '' : 'opacity-70'}`}
         onSubmit={e => {
           e.preventDefault();
           send();
@@ -237,6 +247,7 @@ export default function ConversationPane({
           <ArrowRight size={18} />
         </button>
       </form>
+      </div>
     </section>
   );
 }

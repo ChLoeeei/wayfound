@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
-import { Star, ExternalLink, Trash2, ChevronDown, GripVertical, Lock, LockOpen, RefreshCw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Star, ExternalLink, Trash2, ChevronDown, GripVertical, Lock, LockOpen, RefreshCw, MoreHorizontal } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { Itinerary, Place, SlotPeriod } from '../types';
 import { PERIOD_ORDER, proxyImageUrl } from '../lib/itineraryOps';
 import { useT } from '../i18n';
 import { placeMapLink } from '../lib/mapLinks';
+import { normalizePlaceType } from '../lib/placeTypes';
+import { usePlacePhoto } from '../lib/placePhotos';
+import { useLang } from '../i18n';
 
 interface PlaceCardProps {
   place: Place;
@@ -18,7 +21,7 @@ interface PlaceCardProps {
   onChangeSlot?: (next: SlotPeriod) => void;
   /** Disable drag-and-drop (read-only views). */
   disableDrag?: boolean;
-  /** Hide the button column (whole-trip export / print). */
+  /** Hide the buttons and the drag grip (whole-trip export / print). */
   hideActions?: boolean;
   /** Partial replanning (feature C): keep / replace this stop. Buttons hidden when absent. */
   onToggleLock?: () => void;
@@ -31,11 +34,19 @@ interface PlaceCardProps {
   trip?: Pick<Itinerary, 'mapProvider' | 'destination'>;
 }
 
+const ICON_BUTTON = 'w-8 h-8 rounded-lg border border-border-strong bg-surface flex items-center justify-center text-text-muted hover:text-text-main hover:bg-bg-base';
+const MENU_ITEM = 'w-full flex items-center gap-2 px-3 py-2 text-left text-[13px] text-text-main hover:bg-bg-base disabled:opacity-40';
+
 /**
- * One stop in the day's list: number badge, name, `type · cost · stay`,
- * estimated time (always shown as approximate), and the action buttons:
- * lock / replace (feature C), drag, expand (note, slot picker, links),
- * delete.
+ * One stop in the day's list (plan item 48): an image of about 96×96 on the
+ * left when there is one (no empty space otherwise), then number, name,
+ * estimated time, rating, `type · cost · stay` and a one-line note. One row
+ * of buttons: replace and expand stay out, the rest (lock, move to another
+ * period, open in the map, details, delete) sit under "···". Expanded: the
+ * large image and the full note. The whole card is the drag source (a few
+ * pixels of movement on desktop, a long press on touch, so scrolling and
+ * clicking still work); the grip on the left is the visible hint and the
+ * keyboard handle.
  */
 export default function PlaceCard({
   place,
@@ -56,11 +67,29 @@ export default function PlaceCard({
   const mapLink = placeMapLink(place, trip ?? { destination: '' });
   const t = useT();
   const [expanded, setExpanded] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: place.id,
     disabled: disableDrag,
   });
+
+  // Close the "···" menu on an outside click or Escape.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
 
   const dragStyle: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -68,9 +97,19 @@ export default function PlaceCard({
     opacity: isDragging ? 0.4 : 1,
   };
 
-  const meta = [t(`place.types.${place.type}`), place.estimatedCost > 0 ? `¥${place.estimatedCost}` : t('place.free')];
+  // Trips saved before types were normalised may carry a provider's own type ("ramen_restaurant").
+  const meta = [t(`place.types.${normalizePlaceType(place.type)}`), place.estimatedCost > 0 ? `¥${place.estimatedCost}` : t('place.free')];
   if (place.duration > 0) meta.push(t('place.hours', { hours: Math.round((place.duration / 60) * 10) / 10 }));
   const border = isSelected ? 'border-accent shadow-sm' : changed ? 'border-updated-line' : place.locked ? 'border-border-strong' : 'border-border hover:border-border-strong';
+  const [lang] = useLang();
+  const photo = usePlacePhoto(place, trip, expanded, lang);
+  // Amap photos go through our proxy (no CORS there); Wikimedia and Google URLs are loaded as they are (no key in either).
+  const image = photo && !imageFailed ? (photo.source === 'amap' ? proxyImageUrl(photo.url) : photo.url) : null;
+  const canDrag = !disableDrag && !hideActions;
+  const stop = (fn: () => void) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    fn();
+  };
 
   return (
     <article
@@ -80,192 +119,236 @@ export default function PlaceCard({
       data-changed={changed ? 'true' : undefined}
       data-locked={place.locked ? 'true' : undefined}
       aria-selected={isSelected}
-      className={`group flex gap-3 p-3 md:p-3.5 border rounded-xl cursor-pointer transition-colors ${changed ? 'bg-updated-tint' : 'bg-surface'} ${border}`}
+      className={`group relative flex flex-col p-2.5 md:p-3 border rounded-xl cursor-pointer transition-colors ${canDrag ? 'touch-manipulation' : ''} ${changed ? 'bg-updated-tint' : 'bg-surface'} ${border}`}
       onClick={onSelect}
+      // The whole card drags (pointer: after a few pixels; touch: long press; see ItineraryPane sensors).
+      {...(canDrag ? listeners : {})}
     >
-      <div className="flex-none pt-0.5">
-        <span
-          className={`inline-flex items-center justify-center w-7 h-7 rounded-full text-white text-xs font-semibold ${isSelected ? 'bg-accent' : changed ? 'bg-updated' : 'bg-text-main'}`}
-          aria-hidden="true"
-        >
-          {index + 1}
-        </span>
-      </div>
-
-      <div className="flex-1 min-w-0 flex flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          {place.imageUrl && (
-            <img
-              src={proxyImageUrl(place.imageUrl)}
-              alt=""
-              className="w-7 h-7 rounded-md object-cover border border-border"
-              crossOrigin="anonymous"
-              onError={e => {
-                (e.target as HTMLImageElement).style.display = 'none';
-              }}
-            />
-          )}
-          <h4 className="m-0 font-semibold leading-tight break-words min-w-0">{place.name}</h4>
-          {changed && (
-            <span className="text-xs font-semibold text-updated-text bg-updated-chip px-2 py-0.5 rounded-full" data-testid={`place-updated-${place.id}`}>
-              {t('itinerary.updated')}
-            </span>
-          )}
-          {place.locked && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-text-muted bg-bg-base px-2 py-0.5 rounded-full" data-testid={`place-locked-${place.id}`}>
-              <Lock size={10} /> {t('place.locked')}
-            </span>
-          )}
-          {place.unverified && (
-            <span
-              className="text-xs font-semibold text-updated-text bg-updated-chip px-2 py-0.5 rounded-full"
-              title={t('itinerary.unverifiedHint')}
-              data-testid={`place-unverified-${place.id}`}
-            >
-              {t('itinerary.unverified')}
-            </span>
-          )}
-        </div>
-        <div className="text-text-muted text-[13px] flex flex-wrap items-center gap-x-1.5">
-          {place.start && place.end && (
-            <span className="tabular-nums" data-testid={`place-time-${place.id}`} title={t('itinerary.travel.estimated')}>
-              {t('itinerary.approx', { time: `${place.start}–${place.end}` })}
-              {' ·'}
-            </span>
-          )}
-          {place.rating != null && (
-            <span className="inline-flex items-center gap-1 text-accent font-medium">
-              <Star size={11} className="fill-current" />
-              {place.rating}
-            </span>
-          )}
-          <span>{meta.join(' · ')}</span>
-        </div>
-
-        {expanded && (
-          <div className="mt-2 pt-2 border-t border-border text-sm flex flex-col gap-2">
-            {place.aiNote && <p className="m-0 text-text-main/90 leading-relaxed">{place.aiNote}</p>}
-
-            {onChangeSlot && (
-              <label className="flex items-center gap-2 text-xs text-text-muted">
-                {t('place.moveTo')}
-                <select
-                  data-testid={`place-slot-${place.id}`}
-                  value={period}
-                  onChange={e => {
-                    e.stopPropagation();
-                    const next = e.target.value as SlotPeriod;
-                    if (next !== period) onChangeSlot(next);
-                  }}
-                  onClick={e => e.stopPropagation()}
-                  className="bg-surface border border-border-strong rounded-md px-2 py-1 text-text-main focus:outline-none focus:border-accent"
-                >
-                  {PERIOD_ORDER.map(p => (
-                    <option key={p} value={p}>
-                      {t(`period.${p}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <div className="flex items-center gap-3 text-xs">
-              {place.externalUrl && (
-                <a href={place.externalUrl} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="inline-flex items-center gap-1">
-                  {t('place.viewDetails')} <ExternalLink size={11} />
-                </a>
-              )}
-              <a
-                href={mapLink.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={e => e.stopPropagation()}
-                className="inline-flex items-center gap-1"
-                data-testid={`place-map-link-${place.id}`}
-              >
-                {t(mapLink.labelKey)} <ExternalLink size={11} />
-              </a>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className={`flex flex-wrap justify-end gap-1.5 self-start max-w-[96px] ${hideActions ? 'hidden' : ''}`}>
-        {onToggleLock && (
+      <div className="flex gap-3 min-w-0">
+        {canDrag && (
           <button
             type="button"
-            aria-label={place.locked ? t('place.unlock') : t('place.lock')}
-            title={place.locked ? t('place.unlock') : t('place.lock')}
-            aria-pressed={!!place.locked}
-            data-testid={`place-lock-${place.id}`}
-            onClick={e => {
-              e.stopPropagation();
-              onToggleLock();
-            }}
-            className={`w-9 h-9 rounded-lg border flex items-center justify-center ${
-              place.locked ? 'border-text-main bg-text-main text-white' : 'border-border-strong bg-surface text-text-muted hover:text-text-main'
-            }`}
-          >
-            {place.locked ? <Lock size={15} /> : <LockOpen size={15} />}
-          </button>
-        )}
-        {onReplace && (
-          <button
-            type="button"
-            aria-label={t('place.replace')}
-            title={t('place.replace')}
-            data-testid={`place-replace-${place.id}`}
-            disabled={!!place.locked || editBusy}
-            onClick={e => {
-              e.stopPropagation();
-              onReplace();
-            }}
-            className="w-9 h-9 rounded-lg border border-border-strong bg-surface flex items-center justify-center text-text-muted hover:text-accent hover:border-accent-line disabled:opacity-40 disabled:hover:text-text-muted disabled:hover:border-border-strong"
-          >
-            <RefreshCw size={15} />
-          </button>
-        )}
-        {!disableDrag && (
-          <button
-            type="button"
+            ref={setActivatorNodeRef}
             aria-label={t('place.drag')}
             data-testid={`place-drag-${place.id}`}
             {...attributes}
             {...listeners}
             onClick={e => e.stopPropagation()}
-            className="w-9 h-9 rounded-lg border border-border-strong bg-surface flex items-center justify-center cursor-grab active:cursor-grabbing text-text-muted hover:text-text-main"
+            className="-ml-1 self-center w-5 h-10 flex-none flex items-center justify-center text-text-muted/60 hover:text-text-main cursor-grab active:cursor-grabbing"
           >
             <GripVertical size={16} />
           </button>
         )}
-        <button
-          type="button"
-          onClick={e => {
-            e.stopPropagation();
-            setExpanded(v => !v);
-          }}
-          aria-label={t('place.expand')}
-          aria-expanded={expanded}
-          className="w-9 h-9 rounded-lg border border-border-strong bg-surface flex items-center justify-center text-text-main hover:bg-bg-base"
-        >
-          <ChevronDown size={16} className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
-        </button>
-        {onDelete && (
-          <button
-            type="button"
-            data-testid={`place-delete-${place.id}`}
-            aria-label={t('place.delete')}
-            title={t('place.delete')}
-            className="w-9 h-9 rounded-lg border border-border-strong bg-surface flex items-center justify-center text-delete hover:bg-delete-tint hover:border-delete-line"
-            onClick={e => {
-              e.stopPropagation();
-              onDelete();
-            }}
-          >
-            <Trash2 size={16} />
-          </button>
+
+        {image && (
+          <img
+            src={image}
+            alt=""
+            className="flex-none w-24 h-24 rounded-lg object-cover border border-border bg-bg-base"
+            crossOrigin="anonymous"
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            data-testid={`place-thumb-${place.id}`}
+            onError={() => setImageFailed(true)}
+          />
         )}
+
+        <div className="flex-1 min-w-0 flex flex-col gap-1">
+          <div className="flex items-start gap-2 min-w-0">
+            <span
+              className={`flex-none inline-flex items-center justify-center w-6 h-6 mt-px rounded-full text-white text-[11px] font-semibold ${isSelected ? 'bg-accent' : changed ? 'bg-updated' : 'bg-text-main'}`}
+              aria-hidden="true"
+            >
+              {index + 1}
+            </span>
+            <h4 className="m-0 flex-1 min-w-0 font-semibold leading-snug break-words">{place.name}</h4>
+
+            {!hideActions && (
+              <div className="flex-none flex items-center gap-1.5 -mt-0.5" data-testid={`place-actions-${place.id}`}>
+                {onReplace && (
+                  <button
+                    type="button"
+                    aria-label={t('place.replace')}
+                    title={t('place.replace')}
+                    data-testid={`place-replace-${place.id}`}
+                    disabled={!!place.locked || editBusy}
+                    onClick={stop(onReplace)}
+                    className={`${ICON_BUTTON} hover:text-accent hover:border-accent-line disabled:opacity-40 disabled:hover:text-text-muted disabled:hover:border-border-strong`}
+                  >
+                    <RefreshCw size={14} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={stop(() => setExpanded(v => !v))}
+                  aria-label={t('place.expand')}
+                  aria-expanded={expanded}
+                  data-testid={`place-expand-${place.id}`}
+                  className={ICON_BUTTON}
+                >
+                  <ChevronDown size={15} className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                </button>
+                <div className="relative" ref={menuRef}>
+                  <button
+                    type="button"
+                    onClick={stop(() => setMenuOpen(v => !v))}
+                    aria-label={t('place.more')}
+                    aria-haspopup="menu"
+                    aria-expanded={menuOpen}
+                    data-testid={`place-more-${place.id}`}
+                    className={ICON_BUTTON}
+                  >
+                    <MoreHorizontal size={15} />
+                  </button>
+                  {menuOpen && (
+                    <div
+                      role="menu"
+                      onClick={e => e.stopPropagation()}
+                      onPointerDown={e => e.stopPropagation()}
+                      className="absolute right-0 top-9 z-30 w-56 py-1 bg-surface border border-border rounded-xl shadow-lg"
+                      data-testid={`place-menu-${place.id}`}
+                    >
+                      {onToggleLock && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-pressed={!!place.locked}
+                          data-testid={`place-lock-${place.id}`}
+                          onClick={() => {
+                            onToggleLock();
+                            setMenuOpen(false);
+                          }}
+                          className={MENU_ITEM}
+                        >
+                          {place.locked ? <LockOpen size={14} /> : <Lock size={14} />}
+                          {place.locked ? t('place.unlock') : t('place.lock')}
+                        </button>
+                      )}
+                      {onChangeSlot && (
+                        <label className="flex items-center justify-between gap-2 px-3 py-2 text-[13px] text-text-main">
+                          {t('place.moveTo')}
+                          <select
+                            data-testid={`place-slot-${place.id}`}
+                            value={period}
+                            onChange={e => {
+                              const next = e.target.value as SlotPeriod;
+                              if (next !== period) onChangeSlot(next);
+                              setMenuOpen(false);
+                            }}
+                            className="bg-surface border border-border-strong rounded-md px-2 py-1 text-text-main focus:outline-none focus:border-accent"
+                          >
+                            {PERIOD_ORDER.map(p => (
+                              <option key={p} value={p}>
+                                {t(`period.${p}`)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      <a role="menuitem" href={mapLink.href} target="_blank" rel="noopener noreferrer" className={`${MENU_ITEM} no-underline`} data-testid={`place-map-link-${place.id}`}>
+                        <ExternalLink size={14} /> {t(mapLink.labelKey)}
+                      </a>
+                      {place.externalUrl && (
+                        <a role="menuitem" href={place.externalUrl} target="_blank" rel="noopener noreferrer" className={`${MENU_ITEM} no-underline`}>
+                          <ExternalLink size={14} /> {t('place.viewDetails')}
+                        </a>
+                      )}
+                      {onDelete && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid={`place-delete-${place.id}`}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onDelete();
+                          }}
+                          className={`${MENU_ITEM} text-delete hover:bg-delete-tint`}
+                        >
+                          <Trash2 size={14} /> {t('place.delete')}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="text-text-muted text-[13px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            {place.start && place.end && (
+              <span className="tabular-nums" data-testid={`place-time-${place.id}`} title={t('itinerary.travel.estimated')}>
+                {t('itinerary.approx', { time: `${place.start}–${place.end}` })}
+              </span>
+            )}
+            {place.rating != null && (
+              <span className="inline-flex items-center gap-1 text-accent font-medium">
+                <Star size={11} className="fill-current" />
+                {place.rating}
+              </span>
+            )}
+            <span>{meta.join(' · ')}</span>
+          </div>
+
+          {(changed || place.locked || place.unverified) && (
+            <div className="flex flex-wrap gap-1.5">
+              {changed && (
+                <span className="text-xs font-semibold text-updated-text bg-updated-chip px-2 py-0.5 rounded-full" data-testid={`place-updated-${place.id}`}>
+                  {t('itinerary.updated')}
+                </span>
+              )}
+              {place.locked && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-text-muted bg-bg-base px-2 py-0.5 rounded-full" data-testid={`place-locked-${place.id}`}>
+                  <Lock size={10} /> {t('place.locked')}
+                </span>
+              )}
+              {place.unverified && (
+                <span className="text-xs font-semibold text-updated-text bg-updated-chip px-2 py-0.5 rounded-full" title={t('itinerary.unverifiedHint')} data-testid={`place-unverified-${place.id}`}>
+                  {t('itinerary.unverified')}
+                </span>
+              )}
+            </div>
+          )}
+
+          {place.aiNote && !expanded && (
+            // One line here; the whole note when expanded. Printed / exported in full.
+            <p
+              className={`m-0 text-[13px] text-text-main/80 leading-snug ${hideActions ? '' : 'truncate'} print:whitespace-normal print:overflow-visible`}
+              data-testid={`place-note-${place.id}`}
+            >
+              {place.aiNote}
+            </p>
+          )}
+        </div>
       </div>
+
+      {expanded && (
+        <div className="mt-2.5 pt-2.5 border-t border-border flex flex-col gap-2.5 cursor-default" onClick={e => e.stopPropagation()} data-testid={`place-details-${place.id}`}>
+          {image && (
+            <figure className="m-0 flex flex-col gap-1" data-testid={`place-photo-${place.id}`}>
+              <img src={image} alt={place.name} className="w-full max-h-80 rounded-lg object-cover border border-border" crossOrigin="anonymous" referrerPolicy="no-referrer" />
+              {photo && photo.credits.length > 0 && (
+                // Wikimedia: author, licence, Commons. Google: the photographer(s) and the photo on Google Maps (both required).
+                <figcaption className="text-[11px] text-text-muted" data-testid={`place-photo-credit-${place.id}`}>
+                  {t('place.photoBy')}{' '}
+                  {photo.credits.map((c, i) => (
+                    <React.Fragment key={i}>
+                      {i > 0 && ' · '}
+                      {c.href ? (
+                        <a href={c.href} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline">
+                          {c.text}
+                        </a>
+                      ) : (
+                        c.text
+                      )}
+                    </React.Fragment>
+                  ))}
+                </figcaption>
+              )}
+            </figure>
+          )}
+          {place.aiNote && <p className="m-0 text-sm text-text-main/90 leading-relaxed">{place.aiNote}</p>}
+        </div>
+      )}
     </article>
   );
 }

@@ -49,7 +49,7 @@ export class GoogleQuotaError extends Error {
 }
 
 /** Counts one call of `sku` against its monthly cap; false = over the cap, do not call. */
-export type GoogleUsageGate = (sku: GoogleSku, cap: number) => Promise<boolean>;
+export type GoogleUsageGate = (sku: GoogleSku | 'place_details_photos', cap: number) => Promise<boolean>;
 
 const memoryCounts = new Map<string, number>();
 const memoryGate: GoogleUsageGate = async (sku, cap) => {
@@ -62,6 +62,11 @@ const memoryGate: GoogleUsageGate = async (sku, cap) => {
 
 let gate: GoogleUsageGate = memoryGate;
 let exhaustedUntil = 0;
+
+/** The current gate (server/placePhotos.ts counts photos through it too). */
+export function getGoogleUsageGate(): GoogleUsageGate {
+  return gate;
+}
 
 /** The server plugs its database-backed budget in here. */
 export function setGoogleUsageGate(g: GoogleUsageGate | null) {

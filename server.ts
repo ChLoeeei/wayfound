@@ -12,6 +12,8 @@ import { parseLngLat } from "./server/tools/provider";
 import { chooseTripProvider, decideMapProvider, getMapAdapter, isMapProviderId, type MapProviderId } from "./server/maps";
 import { setGoogleUsageGate } from "./server/maps/google";
 import { GoogleContentUnavailableError, ShareUnavailableError, hydrateGoogleTrip, loadSharedTrip, shareTrip } from "./server/shares";
+import { googlePhoto, wikiPhoto } from "./server/placePhotos";
+import { GoogleQuotaError } from "./server/maps/google";
 import { computeSourceAttributions, computeGroundingWarning } from "./server/tools/attributions";
 import { getLiveLibrary, lessonsForRequest } from "./server/experience/live";
 import { ungroundedPlaceNames } from "./server/grounding";
@@ -295,7 +297,7 @@ async function startServer() {
       // Shared with tests/eval/run-eval.ts so the eval harness's
       // scoreDestinationContextUsage checks the same attribution logic
       // production actually runs, not a hand-copied approximation of it.
-      const sourceAttributions = computeSourceAttributions(trace, destination);
+      const sourceAttributions = computeSourceAttributions(trace, destination, route.provider);
       // Honesty disclaimer for the UI — true when search_places mostly/
       // entirely failed to find anything real this run, meaning a
       // meaningful share of these places likely came from the model's
@@ -518,6 +520,34 @@ async function startServer() {
       if (error instanceof GoogleContentUnavailableError) return res.status(503).json({ error: error.message, code: "google_unavailable" });
       console.error("Error filling in a trip:", error);
       res.status(500).json({ error: "Failed to load." });
+    }
+  });
+
+  // Place photos (plan item 46). Wikimedia: free, cached, not counted against the visitor's units.
+  app.get("/api/place-photo/wiki", async (req, res) => {
+    try {
+      const name = String(req.query.name ?? "").slice(0, 200);
+      const lat = Number(req.query.lat);
+      const lng = Number(req.query.lng);
+      const lang = req.query.lang === "zh" ? "zh" : "en";
+      res.json({ photo: await wikiPhoto(name, lat, lng, lang) });
+    } catch (error: any) {
+      console.error("[photos] wikimedia lookup failed:", error?.message ?? error);
+      res.json({ photo: null });
+    }
+  });
+
+  // Google: only when a card of a Google trip is opened; counted; never cached (no-store to browsers too).
+  app.get("/api/place-photo/google", limited(1), async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const poiId = String(req.query.poiId ?? "");
+      if (!/^google:[A-Za-z0-9_-]+$/.test(poiId)) return res.status(400).json({ error: "A Google place id is required." });
+      res.json({ photo: await googlePhoto(poiId) });
+    } catch (error: any) {
+      if (error instanceof GoogleQuotaError) return res.json({ photo: null, reason: "quota" });
+      console.error("[photos] google photo failed:", error?.message ?? error);
+      res.json({ photo: null });
     }
   });
 

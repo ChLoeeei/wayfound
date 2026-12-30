@@ -88,4 +88,11 @@ describe('computeGroundingWarning', () => {
     ];
     expect(computeGroundingWarning(trace)).toBe(false);
   });
+
+  it('credits the trip\'s actual provider: OpenStreetMap only for the free chain, Google for Google trips', () => {
+    const trace = [{ step: 0, name: 'search_places', args: {}, ok: true, resultSummary: '3 result(s)' }] as any;
+    expect(computeSourceAttributions(trace, 'Tokyo', 'google')).toEqual(['Place data from Google Maps']);
+    expect(computeSourceAttributions(trace, 'Tokyo', 'free')).toEqual(['Place data © OpenStreetMap contributors, ODbL']);
+    expect(computeSourceAttributions(trace, '上海', 'amap')).toEqual([]);
+  });
 });

@@ -30,14 +30,18 @@ import { getMapProvider } from './provider';
  * - "Destination context from Wikivoyage, CC BY-SA 4.0" — whenever
  *   get_destination_context found a real article (any destination).
  */
-export function computeSourceAttributions(trace: ToolCallRecord[], destination: string): string[] {
+/**
+ * `mapProvider` is the trip's provider (server/maps). Without it (older
+ * callers) the destination rule decides, as before. OpenStreetMap is credited
+ * only for the free chain; a Google trip credits Google (its places are shown
+ * on Google's own map, which carries Google's logo).
+ */
+export function computeSourceAttributions(trace: ToolCallRecord[], destination: string, mapProvider?: 'amap' | 'google' | 'free'): string[] {
   const attributions: string[] = [];
-  if (
-    getMapProvider(destination) === 'mapbox' &&
-    trace.some(t => (t.name === 'search_places' || t.name === 'get_poi_details') && t.ok)
-  ) {
-    attributions.push('Place data © OpenStreetMap contributors, ODbL');
-  }
+  const provider = mapProvider ?? (getMapProvider(destination) === 'mapbox' ? 'free' : 'amap');
+  const usedPlaces = trace.some(t => (t.name === 'search_places' || t.name === 'get_poi_details') && t.ok);
+  if (usedPlaces && provider === 'free') attributions.push('Place data © OpenStreetMap contributors, ODbL');
+  if (usedPlaces && provider === 'google') attributions.push('Place data from Google Maps');
   if (trace.some(t => t.name === 'get_destination_context' && t.ok)) {
     attributions.push('Destination context from Wikivoyage, CC BY-SA 4.0');
   }

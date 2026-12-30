@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import { runTool, toolDefinitions, ToolContext } from './tools';
 import { toolCallBudgetHook } from './tools/pipeline';
 import type { MapProviderId } from './maps';
+import { normalizePlaceType } from '../src/lib/placeTypes';
 import type { Poi } from './tools/provider';
 import { RunCancelledError, cancelOnAbort, type RunConfig, type RunRecorder, type StepMeta } from './events';
 
@@ -840,6 +841,8 @@ export function sanitizeImageUrls<T>(itinerary: T, ctx: Pick<ToolContext, 'serve
       for (const place of Array.isArray(slot?.places) ? slot.places : []) {
         if (!place || typeof place !== 'object') continue;
         if (place.imageUrl && !ctx.servedPhotoUrls.has(place.imageUrl)) place.imageUrl = '';
+        // Only the app's seven types (models sometimes copy a provider type such as "ramen_restaurant").
+        place.type = normalizePlaceType(place.type);
         if (place.externalUrl && !links.has(place.externalUrl)) delete place.externalUrl;
       }
     }

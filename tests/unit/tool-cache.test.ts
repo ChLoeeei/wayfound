@@ -152,3 +152,22 @@ describe('externalUrl (plan item 45)', () => {
     expect(itin.days[0].slots[0].places[1].externalUrl).toBe(wiki);
   });
 });
+
+describe('place types (only the seven the app knows)', () => {
+  it('maps provider types onto the closest known type', async () => {
+    const { normalizePlaceType } = await import('../../src/lib/placeTypes');
+    expect(['ramen_restaurant', 'buddhist_temple', 'shopping_mall', 'coffee_shop', 'night_club', 'japanese_inn', 'city_park', 'restaurant'].map(normalizePlaceType)).toEqual([
+      'restaurant',
+      'attraction',
+      'shopping',
+      'cafe',
+      'nightlife',
+      'hotel',
+      'leisure',
+      'restaurant',
+    ]);
+    const itin: any = { days: [{ slots: [{ places: [{ name: 'Fuunji', type: 'ramen_restaurant' }] }] }] };
+    sanitizeImageUrls(itin, { servedPhotoUrls: new Set() });
+    expect(itin.days[0].slots[0].places[0].type).toBe('restaurant');
+  });
+});

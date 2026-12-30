@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { ShieldAlert, Loader2, RefreshCw, Plus, Info, Check, AlertTriangle, BookOpen, Search, Undo2, Footprints, TrainFront, Car } from 'lucide-react';
 import {
   DndContext,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
+  KeyboardSensor,
   useSensor,
   useSensors,
   closestCenter,
@@ -11,7 +13,8 @@ import {
   DragOverlay,
   useDroppable,
 } from '@dnd-kit/core';
-import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { repackTimes } from '../lib/schedule';
 import type { Day, Itinerary, Place, SlotPeriod } from '../types';
 import {
   orderedSlots,
@@ -136,10 +139,12 @@ export default function ItineraryPane({
   const [issues, setIssues] = useState<VerifyIssue[]>([]);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
 
+  // The whole card is the drag source (PlaceCard): mouse after 6 px, touch after a 250 ms press
+  // (so a swipe still scrolls the page), keyboard on the grip.
   const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 4 },
-    }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
   const handleDragStart = (e: DragStartEvent) => {
@@ -162,7 +167,8 @@ export default function ItineraryPane({
         const sameSlot = overFound.day.dayNumber === fromFound.day.dayNumber && overFound.slot.period === fromFound.slot.period;
         if (sameSlot && overFound.placeIndex === fromFound.placeIndex) return;
         const next = movePlace(itinerary, placeId, overFound.day.dayNumber, overFound.slot.period, overFound.placeIndex);
-        onUpdateItinerary(next);
+        // Re-pack the estimated times and travel in the new order (stop 4 must not show a later time than stop 5).
+        onUpdateItinerary(repackTimes(next));
       }
       return;
     }
@@ -170,19 +176,19 @@ export default function ItineraryPane({
     // Dropped on a slot container directly (empty slot or below cards)
     if (targetData?.kind === 'slot' && typeof targetData.dayNumber === 'number' && targetData.period) {
       const next = movePlace(itinerary, placeId, targetData.dayNumber, targetData.period);
-      onUpdateItinerary(next);
+      onUpdateItinerary(repackTimes(next));
     }
   };
 
   const handleDragCancel = () => setActiveDragId(null);
 
   const handleChangeSlot = (placeId: string, next: SlotPeriod) => {
-    onUpdateItinerary(changeSlot(itinerary, placeId, next));
+    onUpdateItinerary(repackTimes(changeSlot(itinerary, placeId, next)));
   };
 
   const handleDelete = (place: Place, dayNumber: number, period: SlotPeriod, atIndex: number) => {
     onRequestDelete(place, dayNumber, period, atIndex);
-    onUpdateItinerary(deletePlace(itinerary, place.id));
+    onUpdateItinerary(repackTimes(deletePlace(itinerary, place.id)));
   };
 
   const verifyItinerary = async () => {

@@ -219,6 +219,7 @@ describe('ItineraryPane partial replanning controls', () => {
     expect(screen.getByTestId('place-updated-a')).toHaveTextContent('Updated');
     expect(screen.getByTestId('place-locked-b')).toBeInTheDocument();
     expect(screen.getByTestId('place-replace-b')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('place-more-a')); // lock lives under "···"
     fireEvent.click(screen.getByTestId('place-lock-a'));
     fireEvent.click(screen.getByTestId('place-replace-a'));
     fireEvent.click(screen.getByTestId('undo-edit'));

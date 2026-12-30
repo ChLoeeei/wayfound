@@ -595,7 +595,10 @@ export default function ItineraryApp() {
   ) : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-bg-base">
+    // Layout (plan items 47, 49): from lg up the page is one screen tall and each column scrolls on
+    // its own (chat on the left with the input pinned, map + plan on the right); below lg the whole
+    // page scrolls and the input is pinned to the bottom of the screen. Print / export lift every limit.
+    <div className="min-h-screen flex flex-col bg-bg-base lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible" data-testid="app-root">
       <TopBar
         itinerary={itinerary}
         libraryOn={libraryOn}
@@ -604,7 +607,10 @@ export default function ItineraryApp() {
         onTogglePanel={togglePanel}
       />
 
-      <main className="w-full max-w-[1440px] mx-auto p-4 md:p-6 flex flex-wrap gap-4 items-stretch print:block print:p-0" data-testid="app-shell">
+      <main
+        className="w-full max-w-[1440px] mx-auto p-4 pb-28 md:p-6 md:pb-28 flex flex-wrap gap-4 items-stretch lg:pb-6 lg:flex-nowrap lg:flex-1 lg:min-h-0 print:block print:p-0"
+        data-testid="app-shell"
+      >
         <ConversationPane
           stage={stage}
           input={pendingInput}
@@ -626,7 +632,10 @@ export default function ItineraryApp() {
           activeDay={activeDay}
         />
 
-        <div className="[flex:2.6_1_520px] min-w-0 flex flex-col gap-4 print:block">
+        <div
+          className="[flex:2.6_1_520px] min-w-0 flex flex-col gap-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 print:block print:h-auto print:overflow-visible"
+          data-testid="plan-column"
+        >
           <section aria-label={t('map.title')} className="bg-surface border border-border rounded-[14px] p-3 flex flex-col gap-2.5 print:hidden">
             <div className="relative h-[280px] md:h-[320px] rounded-[10px] overflow-hidden bg-[#E7ECE8]" data-testid="map-container">
               <MapPane itinerary={itinerary} activeDay={activeDay} selectedPlaceId={selectedPlaceId} onSelectPlace={onSelectPlace} changedPlaceIds={changedPlaceIds} />

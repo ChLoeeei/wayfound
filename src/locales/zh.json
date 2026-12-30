@@ -72,7 +72,6 @@
     "travelers": "人数",
     "tripType": "出行类型",
     "vibe": "旅行偏好",
-    "budget": "预算 ¥{min} – ¥{max} / 人 · 天",
     "specialNeeds": "特殊需求",
     "optional": "（可选）",
     "generate": "生成行程",
@@ -96,7 +95,19 @@
       "vegetarian": "素食",
       "baby": "带婴儿",
       "pet": "携带宠物"
-    }
+    },
+    "budgetTitle": "预算（每人每天）",
+    "budgetPresets": {
+      "economy": "经济",
+      "comfort": "舒适",
+      "premium": "品质",
+      "luxury": "宽裕",
+      "custom": "自定义"
+    },
+    "budgetMin": "最低",
+    "budgetMax": "最高",
+    "budgetUnit": "/ 人 · 天",
+    "budgetInvalid": "请填两个金额，第二个不小于第一个。"
   },
   "clarify": {
     "intro": "先确认两个小问题",
@@ -209,7 +220,9 @@
     "lock": "锁定这个地点",
     "unlock": "解锁这个地点",
     "locked": "已锁定",
-    "replace": "替换这个地点"
+    "replace": "替换这个地点",
+    "more": "更多操作",
+    "photoBy": "照片："
   },
   "search": {
     "title": "添加地点",

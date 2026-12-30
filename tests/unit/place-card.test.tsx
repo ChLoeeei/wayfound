@@ -93,6 +93,7 @@ describe('PlaceCard', () => {
         <PlaceCard {...baseProps} />
       </Wrap>,
     );
+    fireEvent.click(screen.getByTestId('place-more-p1')); // delete lives under "···" (plan item 48)
     expect(screen.queryByTestId('place-delete-p1')).toBeNull();
     rerender(
       <Wrap>
@@ -118,9 +119,11 @@ describe('PlaceCard', () => {
         />
       </Wrap>,
     );
+    fireEvent.click(screen.getByTestId('place-more-p1'));
     fireEvent.click(screen.getByTestId('place-delete-p1'));
     expect(deleteClicks).toBe(1);
     expect(cardClicks).toBe(0);
+    expect(screen.queryByTestId('place-menu-p1')).toBeNull(); // the menu closes after an action
   });
 
   it('shows slot picker when onChangeSlot is provided and selecting changes period', () => {
@@ -136,11 +139,42 @@ describe('PlaceCard', () => {
         />
       </Wrap>,
     );
-    // Expand to surface the slot picker
-    fireEvent.click(screen.getByLabelText('Expand'));
+    // The slot picker is under "···"
+    fireEvent.click(screen.getByTestId('place-more-p1'));
     const picker = screen.getByTestId('place-slot-p1') as HTMLSelectElement;
     expect(picker.value).toBe('morning');
     fireEvent.change(picker, { target: { value: 'afternoon' } });
     expect(nextPeriod).toBe('afternoon');
+  });
+
+  it('one row of buttons outside (replace, expand, ···); image left only when there is one; one-line note, full note when expanded', () => {
+    const place = { ...baseProps.place, aiNote: 'A long note about the place that goes on and on.', imageUrl: '' };
+    const { rerender } = render(
+      <Wrap>
+        <PlaceCard {...baseProps} place={place} onReplace={() => {}} onToggleLock={() => {}} onDelete={() => {}} />
+      </Wrap>,
+    );
+    const actions = screen.getByTestId('place-actions-p1');
+    expect(actions.querySelectorAll(':scope > button, :scope > div > button').length).toBe(3);
+    expect(screen.queryByTestId('place-thumb-p1')).toBeNull(); // no image, no empty box
+    expect(screen.getByTestId('place-note-p1').className).toMatch(/truncate/);
+    fireEvent.click(screen.getByTestId('place-expand-p1'));
+    expect(screen.getByTestId('place-details-p1')).toHaveTextContent('A long note about the place');
+    rerender(
+      <Wrap>
+        <PlaceCard {...baseProps} place={{ ...place, imageUrl: 'https://example.com/a.jpg' }} />
+      </Wrap>,
+    );
+    expect(screen.getByTestId('place-thumb-p1').className).toMatch(/w-24 h-24/);
+  });
+
+  it('export / print mode has no buttons and no grip', () => {
+    render(
+      <Wrap>
+        <PlaceCard {...baseProps} hideActions onDelete={() => {}} />
+      </Wrap>,
+    );
+    expect(screen.queryByTestId('place-actions-p1')).toBeNull();
+    expect(screen.queryByTestId('place-drag-p1')).toBeNull();
   });
 });
