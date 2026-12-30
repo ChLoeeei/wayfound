@@ -18,6 +18,7 @@
  *
  * Options:
  *   SMOKE_ONLY=generate,edit,photo     run only these parts
+ *   SMOKE_GENERATE=<case ids>          replace the three fixed generation cases (a quick single-case check)
  *   SMOKE_EXTRA_GENERATE=<case ids>    a feature's own generation cases (cases.json ids)
  *   SMOKE_EXTRA_EDIT=<case ids>        ... edit-cases.json ids
  *   SMOKE_EXTRA_PHOTO=<case ids>       ... photo-cases.json ids
@@ -72,7 +73,8 @@ function newestReport(prefix: string, since: number): any | null {
 }
 
 function generate() {
-  const ids = [...GENERATE, ...list(process.env.SMOKE_EXTRA_GENERATE)];
+  const base = list(process.env.SMOKE_GENERATE);
+  const ids = [...(base.length ? base : GENERATE), ...list(process.env.SMOKE_EXTRA_GENERATE)];
   const since = Date.now();
   const status = run('run-eval.ts', {
     EVAL_FILTER: ids.join(','),

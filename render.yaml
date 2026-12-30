@@ -14,6 +14,8 @@ services:
         value: "22"
       - key: NODE_ENV
         value: production
+      - key: WAYFOUND_CONFIG
+        value: online
       - key: DEEPSEEK_API_KEY
         sync: false
       - key: AMAP_API_KEY

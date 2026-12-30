@@ -6,9 +6,9 @@ import { useT } from '../i18n';
 import TraceList, { isDebugMode } from './TraceViewer';
 import LessonsTab from './LessonsTab';
 import type { LessonFilter } from '../lib/lessons';
+import { useFeatures } from '../lib/appConfig';
 
 export type AgentPanelTab = 'lessons' | 'preferences' | 'trace';
-const TABS: AgentPanelTab[] = ['lessons', 'preferences', 'trace'];
 
 export const PANEL_STORAGE_KEY = 'wayfound.agentPanel';
 
@@ -68,8 +68,11 @@ export default function AgentPanel({
   memoryNotice,
 }: AgentPanelProps) {
   const t = useT();
-  const [ownTab, setOwnTab] = useState<AgentPanelTab>('lessons');
-  const tab = controlledTab ?? ownTab;
+  // Tabs this deployment shows (online: preferences only; src/lib/appConfig.tsx).
+  const TABS = useFeatures().agentPanelTabs;
+  const [ownTab, setOwnTab] = useState<AgentPanelTab>(TABS[0] ?? 'preferences');
+  const wanted = controlledTab ?? ownTab;
+  const tab = TABS.includes(wanted) ? wanted : (TABS[0] ?? 'preferences');
   const setTab = (next: AgentPanelTab) => {
     setOwnTab(next);
     onTabChange?.(next);

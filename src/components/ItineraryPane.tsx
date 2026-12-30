@@ -25,6 +25,7 @@ import {
 } from '../lib/itineraryOps';
 import PlaceCard from './PlaceCard';
 import { useT } from '../i18n';
+import { useFeatures } from '../lib/appConfig';
 
 interface ItineraryPaneProps {
   itinerary: Itinerary;
@@ -128,6 +129,7 @@ export default function ItineraryPane({
   editBusy,
 }: ItineraryPaneProps) {
   const t = useT();
+  const features = useFeatures();
   // Whole-trip mode is for export and print, so it carries no edit controls.
   const editable = !readOnly && !allDays;
   const [verifying, setVerifying] = useState(false);
@@ -236,8 +238,9 @@ export default function ItineraryPane({
   };
 
   const usedLessons = itinerary.usedLessonIds;
+  // The chip opens the Lessons tab, which only developer configurations have.
   const lessonsChip =
-    usedLessons && !allDays ? (
+    usedLessons && !allDays && features.agentPanelTabs.includes('lessons') ? (
       <button
         type="button"
         onClick={onShowLessons}

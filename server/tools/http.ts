@@ -1,4 +1,5 @@
 import { allowedToolHosts } from './registry';
+import { toolCacheMode } from './cache';
 /**
  * Shared HTTP helpers for external API clients (amap.ts, mapbox.ts,
  * wikivoyage.ts). Extracted from mapbox.ts's original rate-limit handling
@@ -52,6 +53,7 @@ export interface ThrottledFetchOptions {
  * link reader, item 40, must handle redirects itself).
  */
 export function assertAllowedHost(url: string) {
+  if (toolCacheMode() === 'replay') throw new Error('Network is off in replay mode (TOOL_CACHE_MODE=replay)');
   let host: string;
   try {
     host = new URL(url).hostname;

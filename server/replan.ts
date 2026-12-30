@@ -20,7 +20,7 @@ import { PERIOD_ORDER } from '../src/lib/itineraryOps';
 import { ToolContext, runTool, toolDefinitions } from './tools/index';
 import { parseLngLat } from './tools/provider';
 import { type AgentStepRecord, type AgentUsage, type ToolCallRecord, MAX_OUTPUT_TOKENS, complete, execTool, nameMatches, parseJsonLoose } from './agent';
-import { RunCancelledError, cancelOnAbort, type RunRecorder } from './events';
+import { RunCancelledError, cancelOnAbort, type RunConfig, type RunRecorder } from './events';
 import { type EditPlan, type EditTarget, lockedTargets } from './editParse';
 import { structureItinerary } from './structure';
 import { type ValidationResult, validateReplan, violatesAvoid } from './replanValidate';
@@ -49,6 +49,8 @@ export interface ReplanOptions {
   recorder?: RunRecorder;
   /** Aborting cancels the run: pending tool calls are logged as cancelled and their results dropped. */
   signal?: AbortSignal;
+  /** Run configuration (server/config.ts). Default: WAYFOUND_CONFIG. */
+  config?: RunConfig;
   /** Eval hook: every model answer before validation, with its verdict. */
   onCandidate?: (info: { attempt: number; candidate: Itinerary; validation: ValidationResult; rawAnswer: string }) => void;
 }
@@ -318,7 +320,7 @@ async function replanCore(req: ReplanRequest, opts: ReplanOptions, finalSteps: n
     return finish(after, v, 1, false, []);
   }
 
-  const ctx = new ToolContext(req.itinerary.destination);
+  const ctx = new ToolContext(req.itinerary.destination, opts.config);
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: 'system', content: buildSystemPrompt() },
     { role: 'user', content: buildUserPrompt(req, targets) },

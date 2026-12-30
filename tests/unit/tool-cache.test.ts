@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { cachedToolCall } from '../../server/tools/cache';
+import { cachedToolCall, ReplayMissError, toolCacheMode } from '../../server/tools/cache';
+import { assertAllowedHost } from '../../server/tools/http';
 import { sanitizeImageUrls } from '../../server/agent';
 
 describe('cachedToolCall', () => {
@@ -12,6 +13,7 @@ describe('cachedToolCall', () => {
   });
   afterEach(() => {
     delete process.env.TOOL_CACHE_DIR;
+    delete process.env.TOOL_CACHE_MODE;
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -72,5 +74,71 @@ describe('search_places cache key', () => {
     const on = searchBehaviorFingerprint();
     process.env.DISABLE_GEOAPIFY_SIMPLIFIED_RETRY = 'true';
     expect(searchBehaviorFingerprint()).not.toBe(on);
+  });
+});
+
+describe('record and replay modes (plan item 21)', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'wayfound-tool-replay-'));
+    process.env.TOOL_CACHE_DIR = dir;
+  });
+  afterEach(() => {
+    delete process.env.TOOL_CACHE_DIR;
+    delete process.env.TOOL_CACHE_MODE;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('record keeps every result, good or not; read-through still calls live for the bad ones', async () => {
+    process.env.TOOL_CACHE_MODE = 'record';
+    const empty = vi.fn(async () => ({ pois: [] as number[] }));
+    await cachedToolCall(['empty'], empty, r => r.pois.length > 0);
+    expect(readdirSync(dir)).toHaveLength(1);
+    process.env.TOOL_CACHE_MODE = 'read-through';
+    await cachedToolCall(['empty'], empty, r => r.pois.length > 0);
+    expect(empty).toHaveBeenCalledTimes(2); // an outage is never frozen into read-through runs
+  });
+
+  it('replay serves recorded results, good or not, and never calls the tool', async () => {
+    process.env.TOOL_CACHE_MODE = 'record';
+    await cachedToolCall(['good'], async () => ({ pois: [1] }), () => true);
+    await cachedToolCall(['bad'], async () => ({ pois: [] as number[] }), r => r.pois.length > 0);
+    process.env.TOOL_CACHE_MODE = 'replay';
+    const live = vi.fn(async () => ({ pois: [9] }));
+    expect(await cachedToolCall(['good'], live, () => true)).toEqual({ pois: [1] });
+    expect(await cachedToolCall(['bad'], live, () => true)).toEqual({ pois: [] });
+    await expect(cachedToolCall(['never'], live, () => true)).rejects.toBeInstanceOf(ReplayMissError);
+    expect(live).not.toHaveBeenCalled();
+  });
+
+  it('entries name their provider; Google results are never recorded or replayed', async () => {
+    process.env.TOOL_CACHE_MODE = 'record';
+    await cachedToolCall(['amap', 'search_places', '故宫'], async () => ({ pois: [1] }), () => true);
+    const google = vi.fn(async () => ({ pois: [2] }));
+    await cachedToolCall(['google', 'search_places', 'Tokyo Tower'], google, () => true);
+    const files = readdirSync(dir);
+    expect(files).toHaveLength(1);
+    expect(JSON.parse(readFileSync(path.join(dir, files[0]), 'utf8')).provider).toBe('amap');
+    process.env.TOOL_CACHE_MODE = 'read-through';
+    await cachedToolCall(['google', 'search_places', 'Tokyo Tower'], google, () => true);
+    expect(google).toHaveBeenCalledTimes(2);
+    process.env.TOOL_CACHE_MODE = 'replay';
+    await expect(cachedToolCall(['google', 'search_places', 'Tokyo Tower'], google, () => true)).rejects.toBeInstanceOf(ReplayMissError);
+  });
+
+  it('replay turns the network off for every tool client', () => {
+    process.env.TOOL_CACHE_MODE = 'replay';
+    expect(() => assertAllowedHost('https://api.geoapify.com/v1/geocode/search')).toThrow(/replay mode/);
+  });
+
+  it('modes need a cache directory and a known name', () => {
+    expect(toolCacheMode()).toBe('read-through');
+    delete process.env.TOOL_CACHE_DIR;
+    expect(toolCacheMode()).toBe('off');
+    process.env.TOOL_CACHE_MODE = 'replay';
+    expect(() => toolCacheMode()).toThrow(/needs TOOL_CACHE_DIR/);
+    process.env.TOOL_CACHE_DIR = dir;
+    process.env.TOOL_CACHE_MODE = 'sometimes';
+    expect(() => toolCacheMode()).toThrow(/must be/);
   });
 });

@@ -21,6 +21,7 @@
 import type { RunConfig } from '../events/types';
 import { compressResult, sanitizeExternalText } from './sanitize';
 import { mayStoreSource, toolSpec, type ToolSpec } from './registry';
+import { enabledTools } from '../config';
 
 export type ToolErrorCode = 'unknown_tool' | 'tool_disabled' | 'invalid_args' | 'timeout' | 'failed' | 'budget_exceeded';
 
@@ -60,6 +61,8 @@ export type BeforeHook = (call: ToolCall) => ToolError | null | undefined | Prom
 export interface PipelineContext {
   readonly provider: string;
   config: RunConfig;
+  /** Tools this run may call; default: the plugins active in `config` (server/config.ts). */
+  enabledTools?: Set<string>;
   beforeHooks: BeforeHook[];
   memo: Map<string, { at: number; value: unknown; source: string | null }>;
   /** Meta of the most recent call, for the event log (calls in a run are sequential). */
@@ -132,7 +135,7 @@ export async function runToolPipeline(
   // ---- before ----
   const spec = toolSpec(name);
   if (!spec) return done(toolError('unknown_tool', `Unknown tool: ${name}`, 'Use only the tools listed in the request.'));
-  if (!spec.configs.includes(ctx.config)) {
+  if (!(ctx.enabledTools ?? enabledTools(ctx.config)).has(name)) {
     return done(toolError('tool_disabled', `${name} is not available in this configuration.`, 'Continue without this tool.'));
   }
   const invalid = validateArgs(spec, args);
@@ -188,4 +191,22 @@ export async function runToolPipeline(
   const ok = !(result && typeof result === 'object' && 'error' in (result as any));
   if (ok && spec.memoTtlMs !== null && mayStoreSource(meta.source)) ctx.memo.set(key, { at: now(), value: result, source: meta.source });
   return done(result);
+}
+
+/** Per-request tool-call budget, as a tool-pipeline before-hook. */
+export function toolCallBudgetHook(maxCalls: number): BeforeHook {
+  let used = 0;
+  return () => {
+    if (maxCalls <= 0) return null;
+    if (used >= maxCalls) {
+      return {
+        error: `Tool budget for this plan used up (${maxCalls} calls).`,
+        code: 'budget_exceeded',
+        retryable: false,
+        hint: 'Stop calling tools and write the final itinerary now with what you have.',
+      };
+    }
+    used++;
+    return null;
+  };
 }

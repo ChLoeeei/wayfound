@@ -19,7 +19,8 @@ import { parseEdit } from "./server/editParse";
 import { replanItinerary, type ReplanRequest } from "./server/replan";
 import { identifyPhoto, PhotoInputError } from "./server/photo";
 import { RunCancelledError, RunRecorder, sinkFromEnv, traceFromRun, type EventSink, type RunConfig } from "./server/events";
-import { DailyRateLimiter, rateLimit, rateLimitConfigFromEnv } from "./server/rateLimit";
+import { activePlugins, featuresFor, runConfigFromEnv } from "./server/config";
+import { budgetFromEnv, clientIp, rateLimit } from "./server/rateLimit";
 
 // Event log (optimization plan item 1, server/events/): every generation and
 // replan is a run whose events go to Supabase (agent_runs / agent_events,
@@ -29,7 +30,9 @@ import { DailyRateLimiter, rateLimit, rateLimitConfigFromEnv } from "./server/ra
 // server/logs/traces/ are still readable by the trace route.
 const LEGACY_TRACE_DIR = path.join(process.cwd(), "server", "logs", "traces");
 const REQUEST_ID_PATTERN = /^[a-f0-9-]{36}$/; // matches crypto.randomUUID()'s format — also the sanitization boundary for the :requestId route param below
-const RUN_CONFIG: RunConfig = process.env.NODE_ENV === "production" ? "online" : "demo";
+// Plugins and configurations (server/config.ts): WAYFOUND_CONFIG = online | demo | eval.
+const RUN_CONFIG: RunConfig = runConfigFromEnv();
+const FEATURES = featuresFor(RUN_CONFIG);
 
 function newRecorder(sink: EventSink | null, kind: "generate" | "replan", destination: string): RunRecorder | undefined {
   return sink ? new RunRecorder(sink, { kind, config: RUN_CONFIG, destination }) : undefined;
@@ -68,9 +71,16 @@ async function startServer() {
 
   // Daily caps on everything that calls the model or a map provider (server/rateLimit.ts):
   // per IP and site-wide, weighted by cost (generation 3, replan 2, the rest 1).
-  const limiter = new DailyRateLimiter(rateLimitConfigFromEnv());
-  console.log(`[rate-limit] per IP ${limiter.config.perIpDaily || 'off'} units/day, site-wide ${limiter.config.globalDaily || 'off'} units/day (generation 3, replan 2, other AI/search calls 1)`);
-  const limited = (weight: number) => rateLimit(limiter, weight);
+  console.log(`[config] ${RUN_CONFIG}: plugins ${activePlugins(RUN_CONFIG).map(p => p.name).join(", ")}`);
+  // Budgets and rate limits (server/rateLimit.ts, plan item 9): per request, per visitor per day,
+  // site-wide per day and month; counters in Supabase when the secret key is set.
+  const usage = budgetFromEnv(FEATURES.strictRateLimit);
+  const caps = usage.cfg;
+  console.log(
+    `[rate-limit] ${usage.store.name} counters; per visitor ${caps.perIpDaily || 'off'}/day, site ${caps.globalDaily || 'off'}/day, ${caps.globalMonthly || 'off'}/month (generation 3, replan 2, other 1); per run ${caps.runMaxToolCalls || 'no'} tool calls, ${caps.runMaxPromptTokens || 'no'} prompt tokens`,
+  );
+  const limited = (weight: number) => rateLimit(usage, weight);
+  const runBudget = { maxToolCalls: caps.runMaxToolCalls, maxPromptTokens: caps.runMaxPromptTokens };
 
   let eventSink: EventSink | null = null;
   try {
@@ -84,9 +94,18 @@ async function startServer() {
       n => n && console.log(`[events] purged ${n} expired run(s)`),
       err => console.error("[events] purge failed:", err?.message ?? err),
     );
+  const purgeUsage = () =>
+    usage.purge().then(
+      n => n && console.log(`[budget] purged ${n} old counter(s)`),
+      err => console.error("[budget] purge failed:", err?.message ?? err),
+    );
   void purgeEvents();
-  setInterval(purgeEvents, 24 * 3600 * 1000).unref();
-  app.get('/api/rate-limit', (req, res) => res.json({ ...limiter.status(req.ip), perIpDaily: limiter.config.perIpDaily, globalDaily: limiter.config.globalDaily, weights: { generate: 3, replan: 2, other: 1 } }));
+  void purgeUsage();
+  setInterval(() => {
+    void purgeEvents();
+    void purgeUsage();
+  }, 24 * 3600 * 1000).unref();
+  app.get('/api/rate-limit', async (req, res) => res.json({ ...(await usage.status(clientIp(req))), weights: { generate: 3, replan: 2, other: 1 } }));
 
   // Allow requests from Cloudflare Pages and local dev
   app.use((req, res, next) => {
@@ -213,6 +232,7 @@ async function startServer() {
     const signal = abortOnClientGone(res);
     let recorder: RunRecorder | undefined;
     let requestId: string = randomUUID();
+    let release: (() => Promise<void>) | null = null;
     // Populated so we can tell whether get_destination_context (Wikivoyage,
     // CC BY-SA 4.0) / search_places-via-OSM actually contributed to this
     // itinerary — needed for honest, non-blanket UI attribution below.
@@ -230,9 +250,16 @@ async function startServer() {
       // Experience library (v2 Core 2): on unless the request says
       // `useLibrary: false`. Off, the prompt is byte-identical to a plan
       // without a library.
-      const lessons = lessonsForRequest(useLibrary, destination);
+      // Without the toggle (online) the request cannot turn the library off; the client hides it.
+      const lessons = FEATURES.libraryInPrompts ? lessonsForRequest(FEATURES.libraryToggle ? useLibrary : true, destination) : undefined;
       recorder = newRecorder(eventSink, "generate", destination);
       if (recorder) requestId = recorder.runId;
+      // One generation per visitor at a time; a superseded one is cancelled by the client and releases quickly.
+      release = await usage.lockRun(clientIp(req), requestId);
+      if (!release) {
+        void recorder?.finish("cancelled");
+        return res.status(409).json({ error: "Another plan is still being generated for you.", code: "busy" });
+      }
 
       const itinerary = await generateItinerary(
         {
@@ -250,7 +277,7 @@ async function startServer() {
           // Only 'en' / 'zh' reach the prompt; anything else is dropped.
           language: language === 'en' || language === 'zh' ? language : undefined,
         },
-        { client: deepseek, trace, lessons, pois, recorder, signal },
+        { client: deepseek, trace, lessons, pois, recorder, signal, config: RUN_CONFIG, runBudget },
       );
 
       // Shared with tests/eval/run-eval.ts so the eval harness's
@@ -316,6 +343,8 @@ async function startServer() {
       } else {
         res.status(500).json({ error: "Failed to generate itinerary. Please try again." });
       }
+    } finally {
+      void release?.();
     }
   });
 
@@ -358,7 +387,7 @@ async function startServer() {
           preferences: Array.isArray(body.preferences) ? body.preferences : undefined,
           specialNeeds: Array.isArray(body.specialNeeds) ? body.specialNeeds : undefined,
         },
-        { client: deepseek, trace, recorder, signal },
+        { client: deepseek, trace, recorder, signal, config: RUN_CONFIG },
       );
       if (signal.aborted) return;
       res.json({ ...result, requestId });
@@ -438,7 +467,14 @@ async function startServer() {
   // demo project's debug aid, not something to rely on for anything
   // actually sensitive. REQUEST_ID_PATTERN both validates the param and
   // doubles as the path-traversal guard before touching the filesystem.
+  // What this configuration shows (client buttons, panel tabs). No secrets here.
+  app.get("/api/config", (_req, res) => {
+    res.json({ config: RUN_CONFIG, features: FEATURES });
+  });
+
   app.get("/api/trace/:requestId", async (req, res) => {
+    // Full prompts and tool results: developer configurations only.
+    if (!FEATURES.traceRoute) return res.status(404).json({ error: "Not available." });
     const { requestId } = req.params;
     if (!REQUEST_ID_PATTERN.test(requestId)) {
       return res.status(400).json({ error: "Invalid request id." });

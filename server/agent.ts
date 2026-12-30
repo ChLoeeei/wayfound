@@ -1,7 +1,8 @@
 import OpenAI from 'openai';
 import { runTool, toolDefinitions, ToolContext } from './tools';
+import { toolCallBudgetHook } from './tools/pipeline';
 import type { Poi } from './tools/provider';
-import { RunCancelledError, cancelOnAbort, type RunRecorder, type StepMeta } from './events';
+import { RunCancelledError, cancelOnAbort, type RunConfig, type RunRecorder, type StepMeta } from './events';
 
 /**
  * Master on/off switch for the agent's 5-layer error-recovery pipeline (see
@@ -135,7 +136,7 @@ const LANGUAGE_LINE: Record<'en' | 'zh', string> = {
  * whenever those get edited; only the recovery-gated lines are meant to
  * stay stable across that toggle.
  */
-function buildSystemPrompt(recoveryDisabled: boolean): string {
+export function buildSystemPrompt(recoveryDisabled: boolean): string {
   const workflowSteps = [
     "Use `search_places` to discover real candidate POIs that match the user's vibes — it works for ANY destination, automatically routing to the right map provider (mainland China vs. international) behind the scenes. Pass the destination city via `region`, not appended to `keywords`. Use Chinese names for mainland-China destinations, local/English names elsewhere.",
     'Optionally call `get_destination_context` once per destination for a short real travel-guide extract — use it to ground `aiNote`/summary text in actual context, not to find POI coordinates (use `search_places` for that). Skip it if it returns nothing; that just means fall back to general knowledge for that destination.',
@@ -259,6 +260,17 @@ export interface RunAgentOptions {
    * RunCancelledError.
    */
   signal?: AbortSignal;
+  /** Run configuration (server/config.ts): which tools are on. Default: WAYFOUND_CONFIG. */
+  config?: RunConfig;
+  /**
+   * Per-request budget (plan item 9; server/rateLimit.ts reads the caps from
+   * env). Past maxToolCalls every tool call answers "budget used up, finish
+   * now"; past maxPromptTokens the tool loop stops and the final answer is
+   * written as at the step cap. 0 or absent = no cap.
+   */
+  runBudget?: { maxToolCalls?: number; maxPromptTokens?: number };
+  /** Replaces runTool (event-log replay feeds recorded results through it; server/events/replayRun.ts). */
+  toolRunner?: (ctx: ToolContext, name: string, args: Record<string, any>) => Promise<unknown>;
 }
 
 export interface AgentUsage {
@@ -316,18 +328,19 @@ export async function complete(opts: Pick<RunAgentOptions, 'client' | 'recorder'
  * was cancelled.
  */
 export async function execTool(
-  opts: Pick<RunAgentOptions, 'recorder' | 'signal'>,
+  opts: Pick<RunAgentOptions, 'recorder' | 'signal' | 'toolRunner'>,
   ctx: ToolContext,
   call: { id: string; name: string; args: Record<string, any>; rawArguments?: string },
   meta: StepMeta,
   impl: { run?: typeof runTool; summarise?: (name: string, args: Record<string, any>, result: unknown) => string; recoveryDisabled?: boolean } = {},
 ): Promise<unknown> {
-  const run = impl.run ?? runTool;
+  const run = impl.run ?? opts.toolRunner ?? runTool;
   const summarise = impl.summarise ?? summariseToolResult;
   const recoveryDisabled = impl.recoveryDisabled ?? RECOVERY_DISABLED;
   if (opts.signal?.aborted) throw new RunCancelledError();
   const logId = opts.recorder?.toolCall(call.id, call.name, call.args, meta, call.rawArguments) ?? call.id;
   const started = Date.now();
+  const poisBefore = ctx.allPois().length;
   ctx.lastToolMeta = null;
   let result: unknown;
   try {
@@ -341,7 +354,14 @@ export async function execTool(
   }
   const ok = !(result && typeof result === 'object' && 'error' in (result as any));
   const accepted = opts.recorder
-    ? opts.recorder.toolResult(logId, result, { ok, summary: summarise(call.name, call.args, result), durationMs: Date.now() - started, meta: ctx.lastToolMeta })
+    ? opts.recorder.toolResult(logId, result, {
+        ok,
+        summary: summarise(call.name, call.args, result),
+        durationMs: Date.now() - started,
+        meta: ctx.lastToolMeta,
+        // The POIs this call added to the run's context, exactly as the provider gave them (replay restores them).
+        pois: ctx.allPois().slice(poisBefore),
+      })
     : true;
   if (!accepted || opts.signal?.aborted) throw new RunCancelledError();
   return result;
@@ -357,7 +377,10 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
 
   const segmented = isSegmented(req);
   const userPrompt = buildUserPrompt(req);
-  const ctx = new ToolContext(req.destination);
+  const ctx = new ToolContext(req.destination, opts.config);
+  if (opts.runBudget?.maxToolCalls) ctx.beforeHooks.push(toolCallBudgetHook(opts.runBudget.maxToolCalls));
+  const maxPromptTokens = opts.runBudget?.maxPromptTokens ?? 0;
+  let promptTokensSpent = 0;
   onContext?.(ctx);
   const lessonBlock = opts.lessons?.block?.trim() ? opts.lessons.block.trim() : '';
   const systemPrompt = buildSystemPrompt(RECOVERY_DISABLED) + (lessonBlock ? `\n\n${lessonBlock}` : '');
@@ -370,6 +393,8 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
     model,
     maxSteps,
     temperature,
+    config: ctx.config,
+    runBudget: opts.runBudget ?? null,
     recoveryDisabled: RECOVERY_DISABLED,
     lessonIds: lessonBlock ? [...opts.lessons!.ids] : [],
   });
@@ -386,6 +411,10 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
   }
 
   for (let step = 0; step < maxSteps; step++) {
+    if (maxPromptTokens > 0 && promptTokensSpent >= maxPromptTokens) {
+      opts.recorder?.validation({ check: 'run_budget', limit: 'prompt_tokens', spent: promptTokensSpent, cap: maxPromptTokens, action: 'final answer now' });
+      break;
+    }
     const response = await complete(
       opts,
       {
@@ -398,6 +427,7 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
       },
       { step },
     );
+    promptTokensSpent += response.usage?.prompt_tokens ?? 0;
 
     const msg = response.choices[0]?.message;
     if (!msg) throw new Error('Empty response from DeepSeek');

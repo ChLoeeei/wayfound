@@ -25,7 +25,6 @@ describe('tool registry', () => {
     for (const s of TOOL_SPECS) {
       expect(s.timeoutMs).toBeGreaterThan(0);
       expect(s.hosts.length).toBeGreaterThan(0);
-      expect(s.configs.length).toBeGreaterThan(0);
     }
   });
 });
@@ -37,8 +36,7 @@ describe('before: checks that answer instead of running the tool', () => {
     expect(await runToolPipeline(ctx(), 'search_places', { region: 'Paris' }, exec)).toMatchObject({ code: 'invalid_args', retryable: true });
     expect(await runToolPipeline(ctx(), 'search_places', { keywords: '  ' }, exec)).toMatchObject({ code: 'invalid_args' });
     expect(await runToolPipeline(ctx(), 'search_places', { keywords: 'x', limit: 'ten' }, exec)).toMatchObject({ code: 'invalid_args' });
-    toolSpec('get_destination_context')!.configs = ['demo'];
-    const c = ctx();
+    const c = ctx({ enabledTools: new Set(['search_places']) });
     expect(await runToolPipeline(c, 'get_destination_context', { destination: 'Kyoto' }, exec)).toMatchObject({ code: 'tool_disabled' });
     expect(c.lastToolMeta).toMatchObject({ tool: 'get_destination_context', errorCode: 'tool_disabled', attempts: 0 });
     expect(exec).not.toHaveBeenCalled();

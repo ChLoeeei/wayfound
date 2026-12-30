@@ -1,8 +1,7 @@
 /**
  * Tool registry (optimization plan item 2): one entry per tool with
  * everything the tool pipeline (pipeline.ts) needs — the schema the model
- * sees, timeout, retries, in-run cache lifetime, cost, which run configs
- * enable it, its provider chain, the hosts it may contact, whether its
+ * sees, timeout, retries, in-run cache lifetime, cost, its provider chain, the hosts it may contact, whether its
  * output carries third-party prose, and how large a result may get before
  * it is compressed.
  *
@@ -11,7 +10,6 @@
  * unchanged.
  */
 import type OpenAI from 'openai';
-import type { RunConfig } from '../events/types';
 
 export type ToolName = 'search_places' | 'get_poi_details' | 'calculate_distance' | 'get_destination_context';
 
@@ -30,8 +28,6 @@ export interface ToolSpec {
   memoTtlMs: number | null;
   /** Cost units per call, for the per-request / per-user / site budgets (item 9). */
   costUnits: number;
-  /** Run configurations the tool is enabled in (item 3). */
-  configs: RunConfig[];
   /** Provider chain, first to last fallback (informational; the clients implement it). */
   providers: string[];
   /** Hosts this tool's clients may contact; http.ts refuses any other. */
@@ -42,7 +38,6 @@ export interface ToolSpec {
   maxResultChars: number;
 }
 
-const ALL_CONFIGS: RunConfig[] = ['online', 'demo', 'eval'];
 const INTERNATIONAL_HOSTS = [
   'api.geoapify.com',
   'overpass-api.de',
@@ -85,7 +80,6 @@ export const TOOL_SPECS: ToolSpec[] = [
     retries: 0,
     memoTtlMs: 10 * 60_000,
     costUnits: 1,
-    configs: ALL_CONFIGS,
     providers: ['amap (mainland China)', 'geoapify', 'overpass', 'overpass mirror', 'nominatim', 'mapbox'],
     hosts: ['restapi.amap.com', ...INTERNATIONAL_HOSTS],
     externalText: false,
@@ -112,7 +106,6 @@ export const TOOL_SPECS: ToolSpec[] = [
     retries: 0,
     memoTtlMs: 10 * 60_000,
     costUnits: 1,
-    configs: ALL_CONFIGS,
     providers: ['amap (mainland China)', 'geoapify', 'overpass', 'mapbox'],
     hosts: ['restapi.amap.com', ...INTERNATIONAL_HOSTS],
     externalText: false,
@@ -139,7 +132,6 @@ export const TOOL_SPECS: ToolSpec[] = [
     retries: 0,
     memoTtlMs: 10 * 60_000,
     costUnits: 1,
-    configs: ALL_CONFIGS,
     providers: ['amap (mainland China)', 'geoapify', 'openrouteservice', 'mapbox', 'straight-line estimate'],
     hosts: ['restapi.amap.com', ...INTERNATIONAL_HOSTS],
     externalText: false,
@@ -170,7 +162,6 @@ export const TOOL_SPECS: ToolSpec[] = [
     retries: 1,
     memoTtlMs: 60 * 60_000,
     costUnits: 1,
-    configs: ALL_CONFIGS,
     providers: ['wikivoyage'],
     hosts: ['en.wikivoyage.org'],
     externalText: true,
@@ -194,6 +185,8 @@ export const toolDefinitions: OpenAI.Chat.Completions.ChatCompletionTool[] = TOO
 export function toolSpec(name: string): ToolSpec | undefined {
   return TOOL_SPECS.find(s => s.name === name);
 }
+
+/** Which configurations a tool is on in is decided by the plugins (server/config.ts). */
 
 /** Every host any registered tool may contact. */
 export function allowedToolHosts(): Set<string> {

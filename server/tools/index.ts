@@ -6,12 +6,11 @@ import { cachedToolCall } from './cache';
 import { getMapProvider, parseLngLat, type MapProvider, type Poi } from './provider';
 import { runToolPipeline, type BeforeHook, type PipelineContext, type ToolResultMeta } from './pipeline';
 import type { RunConfig } from '../events/types';
+import { runConfigFromEnv } from '../config';
 
-/** Run configuration for tool enablement when the caller does not pass one (plan item 3 will make this explicit). */
+/** Run configuration when the caller does not pass one: WAYFOUND_CONFIG (server/config.ts). */
 export function defaultRunConfig(env: NodeJS.ProcessEnv = process.env): RunConfig {
-  const c = env.WAYFOUND_CONFIG;
-  if (c === 'online' || c === 'demo' || c === 'eval') return c;
-  return env.NODE_ENV === 'production' ? 'online' : 'demo';
+  return runConfigFromEnv(env);
 }
 
 /**

@@ -80,7 +80,8 @@ import { toolCacheDir, toolCacheStats } from '../../server/tools/cache';
 import { geoapifyMeterSnapshot } from '../../server/tools/geoapify';
 import { createDeepSeekClient, isInfraError } from '../../server/llm';
 import { CheckpointStore, addDailyUsage, budgetExhausted, codeFingerprint, configKey, readDailyUsage } from './progress';
-import { RunRecorder, sinkFromEnv, stepsFromEvents, type EventSink } from '../../server/events';
+import { MemorySink, RunRecorder, sinkFromEnv, stepsFromEvents, type EventSink } from '../../server/events';
+import { summarizeTrajectories, trajectoryFromEvents, type TrajectoryMetrics } from './trajectory';
 
 /**
  * EVAL_EVENT_LOG=1: also write each run to the event log (config "eval",
@@ -165,6 +166,10 @@ interface CaseResult {
   judge?: RubricResult;
   /** Set when the judge call itself failed; the run's other scores still count, the reward omits the judge term. */
   judgeError?: string;
+  /** How the run got there (tests/eval/trajectory.ts, item 22). Absent on runs saved before it. */
+  trajectory?: TrajectoryMetrics;
+  /** Event-log check (EVAL_EVENT_LOG=1). */
+  eventLog?: { runId: string; sink: string; stored: boolean; stepsMatch: boolean; events: number; status?: string };
   /** Experience-library lesson ids injected into this run's system prompt (EVAL_LIBRARY). */
   usedLessonIds?: string[];
   /** For a failed segmented run: where its raw model replies were saved (under reports/). */
@@ -515,7 +520,8 @@ async function runCaseOnce(
     geoapifyRequests: geoapifyMeterSnapshot().requests - geoapifyBefore,
     durationMs: Date.now() - start,
   });
-  const recorder = eventSink ? new RunRecorder(eventSink, { kind: 'generate', config: 'eval', destination: c.destination }) : undefined;
+  // Every run is recorded: to the event log with EVAL_EVENT_LOG=1, else in memory only (trajectory metrics, item 22).
+  const recorder = new RunRecorder(eventSink ?? new MemorySink(), { kind: 'generate', config: 'eval', destination: c.destination });
   try {
     const itinerary = (await generateItinerary(
       {
@@ -527,10 +533,11 @@ async function runCaseOnce(
         budget: c.budget,
         specialNeeds: c.specialNeeds,
       },
-      { client, trace, stepTrace, usage, temperature, lessons, recorder },
+      { client, trace, stepTrace, usage, temperature, lessons, recorder, config: 'eval' },
     )) as Itinerary;
     const base = info();
-    const eventLog = recorder ? await checkEventLog(recorder, stepTrace) : undefined;
+    const eventLog = eventSink ? await checkEventLog(recorder, stepTrace) : undefined;
+    const trajectory = trajectoryFromEvents(recorder.events);
 
     const { toolCalls, constraints, hallucination, destinationContext, judge, judgeError, judgeInfraError, reward } = await scoreRun({
       c,
@@ -553,7 +560,7 @@ async function runCaseOnce(
     );
     return {
       trace,
-      result: { ...base, reward, toolCalls, constraints, hallucination, destinationContext, judge, judgeError, itineraryFile: `itineraries/${itineraryFileName}`, ...(eventLog ? { eventLog } : {}) },
+      result: { ...base, reward, toolCalls, constraints, hallucination, destinationContext, judge, judgeError, itineraryFile: `itineraries/${itineraryFileName}`, trajectory, ...(eventLog ? { eventLog } : {}) },
     };
   } catch (err: any) {
     const message = err.message ?? String(err);
@@ -657,6 +664,8 @@ function buildSummary(results: CaseResult[]) {
     destinationContextSuccessRate: called.length > 0 ? avg(called.map(r => (r.destinationContext.successCount > 0 ? 1 : 0))) : null,
     destinationContextAttributionWiringOkRate: ok.length > 0 ? avg(ok.map(r => r.destinationContext.score)) : 1,
     judgePassRate: ok.some(r => r.judge) ? ok.filter(r => r.judge?.pass).length / ok.filter(r => r.judge).length : null,
+    /** Trajectory metrics (item 22), means over successful runs that carry them. */
+    trajectory: summarizeTrajectories(ok.map(r => r.trajectory).filter((t): t is TrajectoryMetrics => !!t)),
   };
 }
 
@@ -728,6 +737,11 @@ function renderMarkdown(summary: ReturnType<typeof buildSummary>, results: CaseR
     if (title) lines.push(`### ${title}`, '');
     const groups = [['Overall', agg.overall], ['Domestic', agg.domestic], ['International', agg.international]] as const;
     const shown = groups.filter(([, g]) => g.runCount > 0);
+    if (shown.length === 0) {
+      // e.g. only hard cases ran: the "original cases" table has no runs.
+      lines.push('_No runs in this group._', '');
+      continue;
+    }
     lines.push(`| Metric | ${shown.map(([l]) => l).join(' | ')} |`);
     lines.push(`|---|${shown.map(() => '---:').join('|')}|`);
     const rowsByGroup = shown.map(([, g]) => headlineRows(g));
@@ -756,6 +770,28 @@ function renderMarkdown(summary: ReturnType<typeof buildSummary>, results: CaseR
     );
   }
   lines.push('');
+  const withTrajectory = results.filter(r => r.trajectory && !r.error);
+  if (withTrajectory.length) {
+    lines.push('## Trajectory (how each run got there)');
+    lines.push('');
+    lines.push('| Case | Rep | Model calls | Tool calls | Errors (recovered) | Duplicates | Invalid POI ids | Memo hits | Budget stops | Forced final | Prompt tokens (cached) | Model / tool time | Sources |');
+    lines.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|');
+    for (const r of withTrajectory) {
+      const t = r.trajectory!;
+      const sources = Object.entries(t.sources).map(([k, v]) => `${k} ${v}`).join(', ');
+      lines.push(
+        `| ${r.id} | ${r.repeat} | ${t.modelCalls} | ${t.toolCalls} | ${t.toolErrors} (${t.recoveredErrors}) | ${t.duplicateCalls} | ${t.invalidPoiRefs} | ${t.memoHits} | ${t.budgetStops} | ${t.forcedFinal ? 'yes' : '—'} | ${t.promptTokens} (${(t.cacheHitRate * 100).toFixed(0)}%) | ${(t.modelMs / 1000).toFixed(0)}s / ${(t.toolMs / 1000).toFixed(0)}s | ${sources} |`,
+      );
+    }
+    const m = summary.trajectory;
+    if (m) {
+      lines.push('');
+      lines.push(
+        `Means over ${m.runs} run(s): ${m.modelCalls.toFixed(1)} model calls, ${m.toolCalls.toFixed(1)} tool calls, ${m.toolErrors.toFixed(2)} tool errors, ${m.duplicateCalls.toFixed(2)} duplicate calls, ${m.invalidPoiRefs.toFixed(2)} invalid POI ids, cache hit ${(m.cacheHitRate * 100).toFixed(0)}%; forced final in ${(m.forcedFinalRate * 100).toFixed(0)}% of runs, repair retry in ${(m.repairRetryRate * 100).toFixed(0)}%.`,
+      );
+    }
+    lines.push('');
+  }
   lines.push('## Issues by run');
   lines.push('');
   let anyIssues = false;
@@ -803,7 +839,17 @@ function writeCommittedResult(results: CaseResult[], stamp: string, meta: EvalMe
   const file = path.join(dir, `${meta.setup}-${meta.split}-${stamp}.json`);
   fs.writeFileSync(
     file,
-    JSON.stringify({ meta, aggregate: summary.aggregate, aggregateCore: summary.aggregateCore, runs: results.map(r => ({ ...toRunMetrics(r), attempts: r.attempts, error: r.error, judgeError: r.judgeError })) }, null, 2) + '\n',
+    JSON.stringify(
+      {
+        meta,
+        aggregate: summary.aggregate,
+        aggregateCore: summary.aggregateCore,
+        trajectory: summary.trajectory,
+        runs: results.map(r => ({ ...toRunMetrics(r), attempts: r.attempts, error: r.error, judgeError: r.judgeError, ...(r.trajectory ? { trajectory: r.trajectory } : {}) })),
+      },
+      null,
+      2,
+    ) + '\n',
   );
   console.log(`Committable result summary: ${path.relative(process.cwd(), file)}`);
 }

@@ -145,7 +145,8 @@ export class RunRecorder {
     const choice = response.choices?.[0];
     this.emit(
       'model_response',
-      { meta, message: choice?.message ?? null, finishReason: choice?.finish_reason ?? null, model: (response as any).model ?? params.model },
+      // messageJson: exact bytes (the model's message is sent back in the next request; jsonb would re-order it).
+      { meta, message: choice?.message ?? null, messageJson: JSON.stringify(choice?.message ?? null), finishReason: choice?.finish_reason ?? null, model: (response as any).model ?? params.model },
       {
         promptTokens: response.usage?.prompt_tokens,
         cachedPromptTokens: (response.usage as any)?.prompt_cache_hit_tokens,
@@ -176,11 +177,15 @@ export class RunRecorder {
    * nothing — when the call was cancelled first: the caller must discard
    * the result (item 8, a late result never reaches a newer plan).
    */
-  toolResult(id: string, result: unknown, info: { ok: boolean; summary: string; durationMs?: number; meta?: Record<string, any> | null }): boolean {
+  toolResult(id: string, result: unknown, info: { ok: boolean; summary: string; durationMs?: number; meta?: Record<string, any> | null; pois?: unknown[] }): boolean {
     if (this.cancelled.has(id)) return false;
     if (!this.pending.has(id)) throw new Error(`tool result for unknown call id ${id}`);
     this.pending.delete(id);
-    this.emit('tool_result', { ok: info.ok, summary: info.summary, content: result, ...(info.meta ? { meta: info.meta } : {}) }, { toolCallId: id, durationMs: info.durationMs });
+    this.emit(
+      'tool_result',
+      { ok: info.ok, summary: info.summary, content: result, contentJson: JSON.stringify(result), ...(info.meta ? { meta: info.meta } : {}), ...(info.pois?.length ? { pois: info.pois } : {}) },
+      { toolCallId: id, durationMs: info.durationMs },
+    );
     return true;
   }
 

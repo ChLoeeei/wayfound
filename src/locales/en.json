@@ -388,7 +388,9 @@
   },
   "limits": {
     "ip": "This network has used its daily allowance ({limit} units); it resets at {time}. Nothing was run.",
-    "global": "Wayfound has reached its site-wide daily allowance ({limit} units); it resets at {time}. Nothing was run."
+    "global": "Wayfound has reached its site-wide daily allowance ({limit} units); it resets at {time}. Nothing was run.",
+    "globalMonthly": "Wayfound has reached its monthly allowance ({limit} units); it resets on {date}. Nothing was run.",
+    "busy": "Your previous plan is still being generated. Wait for it to finish, then try again."
   },
   "photo": {
     "preparing": "Preparing the image…",

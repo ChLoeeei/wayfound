@@ -34,6 +34,7 @@ import {
   stepsFromEvents,
   toolExchangesFromEvents,
   traceFromRun,
+  replayGeneration,
   type AgentEvent,
   type EventSink,
 } from '../../server/events';
@@ -175,6 +176,51 @@ describe('event log: the trace view is derived from events', () => {
     expect(t).toMatchObject({ requestId: r.recorder.runId, destination: '乌鲁木齐', error: null, status: 'ok' });
     expect(t.durationMs).toBeGreaterThanOrEqual(0);
     expect(noTime(t.steps)).toEqual(noTime(r.stepTrace));
+  });
+});
+
+describe('replay from the event log (item 21)', () => {
+  it('a segmented run with re-search replays exactly from a jsonb-stored log, with no model or tool calls', async () => {
+    searchResults['lake'] = [{ ...poi('Lake'), location: '87.600,43.800' }]; // trailing zeros must survive
+    searchResults['Unknown Place'] = [];
+    const segment = (from: number, to: number) => JSON.stringify({ days: Array.from({ length: to - from + 1 }, (_, i) => day(from + i, from + i === 4 ? 'Unknown Place' : 'Lake')) });
+    const r = await run(6, [{ tool_calls: [{ name: 'search_places', args: { keywords: 'lake' } }] }, outline(6), segment(1, 3), segment(4, 6)], {
+      lessons: { block: '## Lessons\n- L1', ids: ['L1'] },
+    });
+    expect(r.error).toBeUndefined();
+    const report = await replayGeneration(r.stored.events);
+    expect(report).toEqual({ ok: true, modelCalls: { recorded: 4, replayed: 4 }, toolCalls: { recorded: 2, replayed: 2 }, finalMatches: true });
+  });
+
+  it('reports the first difference when the log and the code disagree', async () => {
+    const r = await run(2, [{ tool_calls: [{ name: 'search_places', args: { keywords: 'a' } }] }, itinerary(2)]);
+    const tampered = r.stored.events.map(e =>
+      e.type === 'tool_call' ? { ...e, payload: { ...e.payload, args: { keywords: 'zzz' }, argsJson: JSON.stringify({ keywords: 'zzz' }) } } : e,
+    );
+    const report = await replayGeneration(tampered);
+    expect(report.ok).toBe(false);
+    expect(report.difference).toMatch(/tool call 1: replay search_places\(\{"keywords":"a"\}\) vs logged search_places\(\{"keywords":"zzz"\}\)/);
+  });
+});
+
+describe('per-request prompt-token budget (item 9)', () => {
+  it('stops the tool loop once the cap is spent and writes the final answer, logged as a validation event', async () => {
+    // Every fake completion reports 7 prompt tokens: the cap of 10 is passed after 2 steps.
+    const r = await run(
+      2,
+      [
+        { tool_calls: [{ name: 'search_places', args: { keywords: 'a' } }] },
+        { tool_calls: [{ name: 'search_places', args: { keywords: 'b' } }] },
+        itinerary(2),
+      ],
+      { runBudget: { maxPromptTokens: 10 } },
+    );
+    expect(r.error).toBeUndefined();
+    expect(r.requests).toHaveLength(3);
+    expect(r.requests[2].tools).toBeUndefined(); // the forced final answer, no tools
+    expect(r.stepTrace[r.stepTrace.length - 1]).toMatchObject({ step: 8, isFinal: true });
+    expect(r.stored.events.find(e => e.type === 'validation')?.payload).toMatchObject({ check: 'run_budget', limit: 'prompt_tokens', spent: 14, cap: 10 });
+    expect(noTime(stepsFromEvents(r.stored.events))).toEqual(noTime(r.stepTrace));
   });
 });
 

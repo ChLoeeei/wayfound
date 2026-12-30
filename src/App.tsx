@@ -6,6 +6,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import AMapLoader from '@amap/amap-jsapi-loader';
 import { useHashRoute, matchRoute } from './hooks/useHashRoute';
 import { I18nProvider, useT } from './i18n';
+import { AppConfigProvider, useFeatures } from './lib/appConfig';
 
 const AMAP_KEY = process.env.AMAP_API_KEY || '';
 const hasValidKey = Boolean(AMAP_KEY) && AMAP_KEY !== 'YOUR_API_KEY';
@@ -13,9 +14,11 @@ const hasValidKey = Boolean(AMAP_KEY) && AMAP_KEY !== 'YOUR_API_KEY';
 export default function App() {
   return (
     <I18nProvider>
-      <ErrorBoundary>
-        <Routes />
-      </ErrorBoundary>
+      <AppConfigProvider>
+        <ErrorBoundary>
+          <Routes />
+        </ErrorBoundary>
+      </AppConfigProvider>
     </I18nProvider>
   );
 }
@@ -24,6 +27,7 @@ function Routes() {
   const t = useT();
   const [amapLoaded, setAmapLoaded] = useState(false);
   const hash = useHashRoute();
+  const features = useFeatures();
 
   useEffect(() => {
     if (hasValidKey) {
@@ -78,6 +82,6 @@ function Routes() {
 
   const shareMatch = matchRoute('share/:id', hash);
   if (shareMatch) return <SharedItineraryView shareId={shareMatch.id} />;
-  if (matchRoute('compare', hash)) return <ComparePage />;
+  if (matchRoute('compare', hash) && features.compareMode) return <ComparePage />;
   return <ItineraryApp />;
 }
