@@ -80,6 +80,33 @@ import { toolCacheDir, toolCacheStats } from '../../server/tools/cache';
 import { geoapifyMeterSnapshot } from '../../server/tools/geoapify';
 import { createDeepSeekClient, isInfraError } from '../../server/llm';
 import { CheckpointStore, addDailyUsage, budgetExhausted, codeFingerprint, configKey, readDailyUsage } from './progress';
+import { RunRecorder, sinkFromEnv, stepsFromEvents, type EventSink } from '../../server/events';
+
+/**
+ * EVAL_EVENT_LOG=1: also write each run to the event log (config "eval",
+ * sink from SUPABASE_SERVICE_ROLE_KEY / EVENT_LOG like the server), read it
+ * back, and check the steps derived from it equal the in-memory stepTrace.
+ * Used by the smoke suite; off by default so full evals don't fill the log.
+ */
+const eventSink: EventSink | null = process.env.EVAL_EVENT_LOG === '1' ? sinkFromEnv() : null;
+/** Order-insensitive comparison key (the trace view's meaning, not its key order). */
+const canonical = (v: any): any =>
+  Array.isArray(v) ? v.map(canonical) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
+const timeless = (xs: AgentStepRecord[]) => JSON.stringify(canonical(xs.map(({ timestamp: _t, ...x }) => x)));
+
+async function checkEventLog(recorder: RunRecorder, stepTrace: AgentStepRecord[]) {
+  await recorder.finish('ok'); // no-op when generateItinerary already finished it; waits for the writes
+  const stored = await eventSink!.readRun(recorder.runId);
+  if (!stored) return { runId: recorder.runId, sink: eventSink!.name, stored: false, stepsMatch: false, events: 0 };
+  return {
+    runId: recorder.runId,
+    sink: eventSink!.name,
+    stored: true,
+    status: stored.run.status,
+    events: stored.events.length,
+    stepsMatch: timeless(stepsFromEvents(stored.events)) === timeless(stepTrace),
+  };
+}
 
 const filterIds = (process.env.EVAL_FILTER ?? '').split(',').map(s => s.trim()).filter(Boolean);
 const split = parseSplit(process.env.EVAL_SPLIT);
@@ -488,6 +515,7 @@ async function runCaseOnce(
     geoapifyRequests: geoapifyMeterSnapshot().requests - geoapifyBefore,
     durationMs: Date.now() - start,
   });
+  const recorder = eventSink ? new RunRecorder(eventSink, { kind: 'generate', config: 'eval', destination: c.destination }) : undefined;
   try {
     const itinerary = (await generateItinerary(
       {
@@ -499,9 +527,10 @@ async function runCaseOnce(
         budget: c.budget,
         specialNeeds: c.specialNeeds,
       },
-      { client, trace, stepTrace, usage, temperature, lessons },
+      { client, trace, stepTrace, usage, temperature, lessons, recorder },
     )) as Itinerary;
     const base = info();
+    const eventLog = recorder ? await checkEventLog(recorder, stepTrace) : undefined;
 
     const { toolCalls, constraints, hallucination, destinationContext, judge, judgeError, judgeInfraError, reward } = await scoreRun({
       c,
@@ -524,7 +553,7 @@ async function runCaseOnce(
     );
     return {
       trace,
-      result: { ...base, reward, toolCalls, constraints, hallucination, destinationContext, judge, judgeError, itineraryFile: `itineraries/${itineraryFileName}` },
+      result: { ...base, reward, toolCalls, constraints, hallucination, destinationContext, judge, judgeError, itineraryFile: `itineraries/${itineraryFileName}`, ...(eventLog ? { eventLog } : {}) },
     };
   } catch (err: any) {
     const message = err.message ?? String(err);
@@ -766,6 +795,8 @@ function writeReports(results: CaseResult[], stamp: string, meta: EvalMeta) {
  * gitignored; tests/eval/results/ is meant to be committed.
  */
 function writeCommittedResult(results: CaseResult[], stamp: string, meta: EvalMeta) {
+  // Smoke runs (tests/eval/smoke.ts) are pass/fail checks, not results to compare against.
+  if (process.env.EVAL_NO_COMMIT === '1') return;
   const dir = path.join(process.cwd(), 'tests', 'eval', 'results');
   fs.mkdirSync(dir, { recursive: true });
   const summary = buildSummary(results);

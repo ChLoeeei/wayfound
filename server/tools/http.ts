@@ -1,3 +1,4 @@
+import { allowedToolHosts } from './registry';
 /**
  * Shared HTTP helpers for external API clients (amap.ts, mapbox.ts,
  * wikivoyage.ts). Extracted from mapbox.ts's original rate-limit handling
@@ -42,8 +43,27 @@ export interface ThrottledFetchOptions {
   onAttempt?: (attempt: { url: string; status?: number; error?: unknown }) => void;
 }
 
+/**
+ * Tool clients may only contact the hosts the tool registry lists
+ * (registry.ts `hosts`, plan item 2). Every outgoing tool request passes
+ * here; anything else is refused before it leaves the server. This checks
+ * the requested URL only: fetch still follows a provider's redirect without
+ * a second check (none of the current providers redirect; the Xiaohongshu
+ * link reader, item 40, must handle redirects itself).
+ */
+export function assertAllowedHost(url: string) {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    throw new Error(`Refused tool request to an invalid URL`);
+  }
+  if (!allowedToolHosts().has(host)) throw new Error(`Refused tool request to ${host}: not in the tool registry's allowed hosts`);
+}
+
 /** Plain fetch with an abort timeout, for clients that don't need throttling. */
 export async function fetchWithTimeout(url: string, timeoutMs: number, init?: RequestInit): Promise<Response> {
+  assertAllowedHost(url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -91,6 +111,7 @@ export function createThrottledFetch(options: ThrottledFetchOptions = {}) {
   }
 
   return async function throttledFetch(url: string, init?: RequestInit): Promise<Response> {
+    assertAllowedHost(url);
     for (let attempt = 0; ; attempt++) {
       await waitForSlot();
       let res: Response;

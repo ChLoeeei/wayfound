@@ -7,7 +7,7 @@ import { createServer as createViteServer } from "vite";
 import OpenAI from "openai";
 import { createDeepSeekClient } from "./server/llm";
 import { buildClarifications } from "./src/lib/clarifications";
-import { generateItinerary, type PlanningRequest, type ToolCallRecord, type AgentStepRecord } from "./server/agent";
+import { generateItinerary, type PlanningRequest, type ToolCallRecord } from "./server/agent";
 import { searchPlaces, parseLngLat } from "./server/tools/amap";
 import { computeSourceAttributions, computeGroundingWarning } from "./server/tools/attributions";
 import { getLiveLibrary, lessonsForRequest } from "./server/experience/live";
@@ -18,27 +18,30 @@ import type { Poi } from "./server/tools/provider";
 import { parseEdit } from "./server/editParse";
 import { replanItinerary, type ReplanRequest } from "./server/replan";
 import { identifyPhoto, PhotoInputError } from "./server/photo";
+import { RunCancelledError, RunRecorder, sinkFromEnv, traceFromRun, type EventSink, type RunConfig } from "./server/events";
 import { DailyRateLimiter, rateLimit, rateLimitConfigFromEnv } from "./server/rateLimit";
 
-// Persistent per-request trace files for the debug TraceViewer
-// (src/components/TraceViewer.tsx) — one JSON file per generation request,
-// written unconditionally (no env gate; reading them back is what's
-// gated — see the GET /api/trace/:requestId route below and the
-// frontend's debug-only entry point). No retention/cleanup policy: this
-// is a debug aid, not a production logging pipeline — files accumulate
-// under server/logs/traces/ until something else cleans them up.
-const TRACE_DIR = path.join(process.cwd(), "server", "logs", "traces");
+// Event log (optimization plan item 1, server/events/): every generation and
+// replan is a run whose events go to Supabase (agent_runs / agent_events,
+// when SUPABASE_SERVICE_ROLE_KEY is set) or to server/logs/events/*.jsonl.
+// The debug Trace tab is derived from those events. Runs expire after 30
+// days; the purge runs at startup and daily. Pre-event-log trace files under
+// server/logs/traces/ are still readable by the trace route.
+const LEGACY_TRACE_DIR = path.join(process.cwd(), "server", "logs", "traces");
 const REQUEST_ID_PATTERN = /^[a-f0-9-]{36}$/; // matches crypto.randomUUID()'s format — also the sanitization boundary for the :requestId route param below
+const RUN_CONFIG: RunConfig = process.env.NODE_ENV === "production" ? "online" : "demo";
 
-function writeTraceFile(requestId: string, payload: Record<string, unknown>) {
-  try {
-    fs.mkdirSync(TRACE_DIR, { recursive: true });
-    fs.writeFileSync(path.join(TRACE_DIR, `${requestId}.json`), JSON.stringify(payload, null, 2));
-  } catch (err) {
-    // Trace persistence is a debug aid, not a hard dependency — never let
-    // a filesystem hiccup here affect the actual itinerary response.
-    console.error("[trace] failed to write trace file:", err);
-  }
+function newRecorder(sink: EventSink | null, kind: "generate" | "replan", destination: string): RunRecorder | undefined {
+  return sink ? new RunRecorder(sink, { kind, config: RUN_CONFIG, destination }) : undefined;
+}
+
+/** Aborted when the client goes away before the response is sent (item 8: a stale run stops and its late results are dropped). */
+function abortOnClientGone(res: express.Response): AbortSignal {
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  return controller.signal;
 }
 
 // Same flag as server/agent.ts's recovery-layer gating (see its "5-layer
@@ -68,6 +71,21 @@ async function startServer() {
   const limiter = new DailyRateLimiter(rateLimitConfigFromEnv());
   console.log(`[rate-limit] per IP ${limiter.config.perIpDaily || 'off'} units/day, site-wide ${limiter.config.globalDaily || 'off'} units/day (generation 3, replan 2, other AI/search calls 1)`);
   const limited = (weight: number) => rateLimit(limiter, weight);
+
+  let eventSink: EventSink | null = null;
+  try {
+    eventSink = sinkFromEnv();
+  } catch (err: any) {
+    console.error(`[events] event log off: ${err?.message ?? err}`);
+  }
+  console.log(`[events] event log: ${eventSink?.name ?? "off"}, config ${RUN_CONFIG}`);
+  const purgeEvents = () =>
+    eventSink?.purgeExpired().then(
+      n => n && console.log(`[events] purged ${n} expired run(s)`),
+      err => console.error("[events] purge failed:", err?.message ?? err),
+    );
+  void purgeEvents();
+  setInterval(purgeEvents, 24 * 3600 * 1000).unref();
   app.get('/api/rate-limit', (req, res) => res.json({ ...limiter.status(req.ip), perIpDaily: limiter.config.perIpDaily, globalDaily: limiter.config.globalDaily, weights: { generate: 3, replan: 2, other: 1 } }));
 
   // Allow requests from Cloudflare Pages and local dev
@@ -192,23 +210,18 @@ async function startServer() {
   });
 
   app.post("/api/generate-itinerary", limited(3), async (req, res) => {
-    const requestId = randomUUID();
-    const startedAt = Date.now();
+    const signal = abortOnClientGone(res);
+    let recorder: RunRecorder | undefined;
+    let requestId: string = randomUUID();
     // Populated so we can tell whether get_destination_context (Wikivoyage,
     // CC BY-SA 4.0) / search_places-via-OSM actually contributed to this
     // itinerary — needed for honest, non-blanket UI attribution below.
     const trace: ToolCallRecord[] = [];
-    // Full reasoning-step -> tool-call -> result -> next-step trace, for
-    // the persistent per-request debug log + TraceViewer. Independent of
-    // `trace` above (see AgentStepRecord's docstring in server/agent.ts).
-    const stepTrace: AgentStepRecord[] = [];
     // Every POI the tools returned, for poiId attachment (server/structure.ts).
     const pois: Poi[] = [];
-    let destinationForTrace = '';
 
     try {
       const { destination, days, people, preferences, groupType, budget, specialNeeds, startDate, endDate, clarifications, memoryContext, language, useLibrary } = req.body as PlanningRequest & { useLibrary?: unknown };
-      destinationForTrace = destination ?? '';
 
       if (!destination || !days) {
         return res.status(400).json({ error: "Destination and days are required." });
@@ -218,6 +231,8 @@ async function startServer() {
       // `useLibrary: false`. Off, the prompt is byte-identical to a plan
       // without a library.
       const lessons = lessonsForRequest(useLibrary, destination);
+      recorder = newRecorder(eventSink, "generate", destination);
+      if (recorder) requestId = recorder.runId;
 
       const itinerary = await generateItinerary(
         {
@@ -235,7 +250,7 @@ async function startServer() {
           // Only 'en' / 'zh' reach the prompt; anything else is dropped.
           language: language === 'en' || language === 'zh' ? language : undefined,
         },
-        { client: deepseek, trace, stepTrace, lessons, pois },
+        { client: deepseek, trace, lessons, pois, recorder, signal },
       );
 
       // Shared with tests/eval/run-eval.ts so the eval harness's
@@ -273,15 +288,6 @@ async function startServer() {
         console.log('[agent] sample coords:', JSON.stringify(sample));
       } catch {}
 
-      writeTraceFile(requestId, {
-        requestId,
-        destination: destinationForTrace,
-        createdAt: new Date(startedAt).toISOString(),
-        durationMs: Date.now() - startedAt,
-        error: null,
-        steps: stepTrace,
-      });
-
       // v2 structured state: slot ids, estimated times and travel, version
       // (server/structure.ts). Outside the agent, so eval output is unchanged.
       const structured = structureItinerary(itinerary as any, pois);
@@ -296,15 +302,11 @@ async function startServer() {
         requestId,
       });
     } catch (error: any) {
+      if (error instanceof RunCancelledError || signal.aborted) {
+        console.log(`[agent] run ${requestId} cancelled: the client went away`);
+        return;
+      }
       console.error("Error generating itinerary:", error);
-      writeTraceFile(requestId, {
-        requestId,
-        destination: destinationForTrace,
-        createdAt: new Date(startedAt).toISOString(),
-        durationMs: Date.now() - startedAt,
-        error: error.message ?? String(error),
-        steps: stepTrace,
-      });
       // Recovery layer 5: still always respond (never leave an Express 4
       // async handler's rejection unhandled — that hangs the request
       // rather than usefully demonstrating "no recovery"). What toggles is
@@ -336,15 +338,15 @@ async function startServer() {
   // (server/replan.ts + replanValidate.ts). The user's avoid list comes from
   // their own memory in the browser; the experience library is not used here.
   app.post("/api/replan", limited(2), async (req, res) => {
-    const requestId = randomUUID();
-    const startedAt = Date.now();
+    const signal = abortOnClientGone(res);
     const trace: ToolCallRecord[] = [];
-    const stepTrace: AgentStepRecord[] = [];
     try {
       const body = req.body as Partial<ReplanRequest> & { language?: unknown };
       if (!body.itinerary?.days || !body.plan?.targetSlots) {
         return res.status(400).json({ error: "itinerary and plan are required." });
       }
+      const recorder = newRecorder(eventSink, "replan", body.itinerary.destination ?? "");
+      const requestId = recorder?.runId ?? randomUUID();
       const result = await replanItinerary(
         {
           itinerary: body.itinerary,
@@ -356,16 +358,9 @@ async function startServer() {
           preferences: Array.isArray(body.preferences) ? body.preferences : undefined,
           specialNeeds: Array.isArray(body.specialNeeds) ? body.specialNeeds : undefined,
         },
-        { client: deepseek, trace, stepTrace },
+        { client: deepseek, trace, recorder, signal },
       );
-      writeTraceFile(requestId, {
-        requestId,
-        destination: body.itinerary.destination ?? "",
-        createdAt: new Date(startedAt).toISOString(),
-        durationMs: Date.now() - startedAt,
-        error: 'reason' in result ? result.reason : null,
-        steps: stepTrace,
-      });
+      if (signal.aborted) return;
       res.json({ ...result, requestId });
     } catch (error: any) {
       console.error("Error replanning:", error);
@@ -443,18 +438,19 @@ async function startServer() {
   // demo project's debug aid, not something to rely on for anything
   // actually sensitive. REQUEST_ID_PATTERN both validates the param and
   // doubles as the path-traversal guard before touching the filesystem.
-  app.get("/api/trace/:requestId", (req, res) => {
+  app.get("/api/trace/:requestId", async (req, res) => {
     const { requestId } = req.params;
     if (!REQUEST_ID_PATTERN.test(requestId)) {
       return res.status(400).json({ error: "Invalid request id." });
     }
-    const filePath = path.join(TRACE_DIR, `${requestId}.json`);
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ error: "No trace found for this request id." });
-    }
     try {
-      const content = fs.readFileSync(filePath, "utf-8");
-      res.type("application/json").send(content);
+      const stored = eventSink ? await eventSink.readRun(requestId) : null;
+      if (stored) return res.json(traceFromRun(stored.run, stored.events));
+      const filePath = path.join(LEGACY_TRACE_DIR, `${requestId}.json`);
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: "No trace found for this request id." });
+      }
+      res.type("application/json").send(fs.readFileSync(filePath, "utf-8"));
     } catch (error: any) {
       console.error("[trace] failed to read trace file:", error);
       res.status(500).json({ error: "Failed to read trace." });

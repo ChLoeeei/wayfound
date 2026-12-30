@@ -4,6 +4,15 @@ import * as mapbox from './mapbox';
 import * as wikivoyage from './wikivoyage';
 import { cachedToolCall } from './cache';
 import { getMapProvider, parseLngLat, type MapProvider, type Poi } from './provider';
+import { runToolPipeline, type BeforeHook, type PipelineContext, type ToolResultMeta } from './pipeline';
+import type { RunConfig } from '../events/types';
+
+/** Run configuration for tool enablement when the caller does not pass one (plan item 3 will make this explicit). */
+export function defaultRunConfig(env: NodeJS.ProcessEnv = process.env): RunConfig {
+  const c = env.WAYFOUND_CONFIG;
+  if (c === 'online' || c === 'demo' || c === 'eval') return c;
+  return env.NODE_ENV === 'production' ? 'online' : 'demo';
+}
 
 /**
  * Tool registry for the DeepSeek planning agent.
@@ -27,86 +36,9 @@ import { getMapProvider, parseLngLat, type MapProvider, type Poi } from './provi
  * code path, not a licensing problem, but keep them in sync).
  */
 
-export type ToolName = 'search_places' | 'get_poi_details' | 'calculate_distance' | 'get_destination_context';
-
-export const toolDefinitions: OpenAI.Chat.Completions.ChatCompletionTool[] = [
-  {
-    type: 'function',
-    function: {
-      name: 'search_places',
-      description:
-        'Search for POIs (attractions, restaurants, hotels, shops) by keywords. Automatically routes to the right map provider for the destination — Amap for mainland China, Mapbox internationally — so this works globally. Use Chinese names for places inside mainland China, local/English names elsewhere. Returns up to 10 candidates.',
-      parameters: {
-        type: 'object',
-        properties: {
-          keywords: {
-            type: 'string',
-            description: 'Free-form keywords, e.g. "外滩" or "Eiffel Tower". Required. Do not append the city name here — pass it via `region` instead.',
-          },
-          region: {
-            type: 'string',
-            description: 'City name to scope the search, e.g. "上海" or "Paris".',
-          },
-          limit: {
-            type: 'number',
-            description: 'Max results, 1-25 (mainland China) or 1-10 (international). Defaults to 10.',
-          },
-        },
-        required: ['keywords'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'get_poi_details',
-      description:
-        'Fetch richer detail for a single POI by id (as returned by search_places). Rating and photos are only reliably available for mainland-China (Amap) POIs — international (Mapbox) POIs will have those fields empty.',
-      parameters: {
-        type: 'object',
-        properties: {
-          poiId: { type: 'string', description: 'POI id, as returned by search_places' },
-        },
-        required: ['poiId'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'calculate_distance',
-      description:
-        'Compute driving distance and time between two POIs. Use to validate route logic and avoid back-and-forth.',
-      parameters: {
-        type: 'object',
-        properties: {
-          originPoiId: { type: 'string', description: 'POI id of the starting point' },
-          destinationPoiId: { type: 'string', description: 'POI id of the destination' },
-        },
-        required: ['originPoiId', 'destinationPoiId'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'get_destination_context',
-      description:
-        'Fetch a short Wikivoyage travel-guide extract for a destination. Use this to ground aiNote / "why visit" / practical-tips text in real content instead of relying purely on general knowledge — not for finding specific POI coordinates, use search_places for that. Optional but recommended once per destination. Returns null if no matching article exists (not an error — just fall back to general knowledge for that destination).',
-      parameters: {
-        type: 'object',
-        properties: {
-          destination: { type: 'string', description: 'City or region name, e.g. "Kyoto" or "Paris". Required.' },
-          topic: {
-            type: 'string',
-            description: 'Optional topic to bias the lookup toward, e.g. "food" or "history". Best-effort — Wikivoyage may not have a dedicated section for every topic.',
-          },
-        },
-        required: ['destination'],
-      },
-    },
-  },
-];
+export type { ToolName } from './registry';
+// The schemas the model is sent come from the tool registry (registry.ts), unchanged.
+export { toolDefinitions, TOOL_SPECS, toolSpec } from './registry';
 
 export interface SerializablePoi {
   id: string;
@@ -154,8 +86,14 @@ function poiToSerializable(p: Poi): SerializablePoi | null {
  *     id without re-searching. Keyed on POI id (Amap or Mapbox — the two
  *     id formats never collide in practice).
  */
-export class ToolContext {
+export class ToolContext implements PipelineContext {
   readonly provider: MapProvider;
+  config: RunConfig;
+  /** Budget / rate-limit checks run before every tool call (item 9). */
+  beforeHooks: BeforeHook[] = [];
+  /** In-run reuse of identical calls (registry memoTtlMs). */
+  memo = new Map<string, { at: number; value: unknown; source: string | null }>();
+  lastToolMeta: ToolResultMeta | null = null;
   private poiCache = new Map<string, Poi>();
   /**
    * Every photoUrl actually returned to the model this run (in the same
@@ -165,8 +103,9 @@ export class ToolContext {
    */
   readonly servedPhotoUrls = new Set<string>();
 
-  constructor(destination: string) {
+  constructor(destination: string, config: RunConfig = defaultRunConfig()) {
     this.provider = getMapProvider(destination);
+    this.config = config;
   }
 
   rememberPois(pois: Poi[]) {
@@ -200,11 +139,19 @@ export function searchBehaviorFingerprint(): string {
   return process.env.DISABLE_GEOAPIFY_SIMPLIFIED_RETRY === 'true' ? 'geoapify-retry:off' : 'geoapify-retry:on';
 }
 
-export async function runTool(
-  ctx: ToolContext,
-  name: string,
-  args: Record<string, any>,
-): Promise<unknown> {
+/**
+ * Runs one tool call through the tool pipeline (pipeline.ts): schema check,
+ * config check, in-run memo, before-hooks, timeout/retries, third-party text
+ * cleaning, compression, source. `ctx.lastToolMeta` holds what it did.
+ */
+export async function runTool(ctx: ToolContext, name: string, args: Record<string, any>): Promise<unknown> {
+  return runToolPipeline(ctx, name, args, () => executeTool(ctx, name, args), {
+    recoveryDisabled: process.env.DISABLE_ERROR_RECOVERY === 'true',
+  });
+}
+
+/** The tool itself, without the pipeline. */
+async function executeTool(ctx: ToolContext, name: string, args: Record<string, any>): Promise<unknown> {
   const client = ctx.provider === 'amap' ? amap : mapbox;
   switch (name) {
     case 'search_places': {

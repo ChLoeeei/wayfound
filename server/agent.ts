@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { runTool, toolDefinitions, ToolContext } from './tools';
 import type { Poi } from './tools/provider';
+import { RunCancelledError, cancelOnAbort, type RunRecorder, type StepMeta } from './events';
 
 /**
  * Master on/off switch for the agent's 5-layer error-recovery pipeline (see
@@ -245,6 +246,19 @@ export interface RunAgentOptions {
    * The eval harness never passes it.
    */
   pois?: Poi[];
+  /**
+   * Event log for this run (optimization plan item 1, server/events/). Every
+   * completion request/response and tool call/result goes through it; the
+   * run is finished (ok / error / cancelled) when generateItinerary returns.
+   * Planning behaviour is the same with or without it.
+   */
+  recorder?: RunRecorder;
+  /**
+   * Aborting cancels the run (item 8): calls still running are logged as
+   * cancelled, their late results are dropped, and generateItinerary throws
+   * RunCancelledError.
+   */
+  signal?: AbortSignal;
 }
 
 export interface AgentUsage {
@@ -283,8 +297,63 @@ function summariseToolResult(name: string, args: Record<string, any>, result: un
   }
 }
 
-async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions, onContext?: (ctx: ToolContext) => void): Promise<unknown> {
-  const { client, model = 'deepseek-chat', maxSteps = 8, temperature = 0.6 } = opts;
+type ChatParams = OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming;
+
+/** One completion, through the event log when there is one. Adds usage. */
+export async function complete(opts: Pick<RunAgentOptions, 'client' | 'recorder' | 'signal' | 'usage'>, params: ChatParams, meta: StepMeta): Promise<OpenAI.Chat.Completions.ChatCompletion> {
+  if (opts.signal?.aborted) throw new RunCancelledError();
+  const response = opts.recorder
+    ? await opts.recorder.complete(opts.client, params, meta, opts.signal)
+    : await opts.client.chat.completions.create(params);
+  addUsage(opts.usage, response);
+  return response;
+}
+
+/**
+ * Runs one tool call, logged as tool_call + tool_result. A thrown tool error
+ * becomes `{ error }` (recovery layer 1) unless recovery is disabled. Throws
+ * RunCancelledError instead of returning a result that arrived after the run
+ * was cancelled.
+ */
+export async function execTool(
+  opts: Pick<RunAgentOptions, 'recorder' | 'signal'>,
+  ctx: ToolContext,
+  call: { id: string; name: string; args: Record<string, any>; rawArguments?: string },
+  meta: StepMeta,
+  impl: { run?: typeof runTool; summarise?: (name: string, args: Record<string, any>, result: unknown) => string; recoveryDisabled?: boolean } = {},
+): Promise<unknown> {
+  const run = impl.run ?? runTool;
+  const summarise = impl.summarise ?? summariseToolResult;
+  const recoveryDisabled = impl.recoveryDisabled ?? RECOVERY_DISABLED;
+  if (opts.signal?.aborted) throw new RunCancelledError();
+  const logId = opts.recorder?.toolCall(call.id, call.name, call.args, meta, call.rawArguments) ?? call.id;
+  const started = Date.now();
+  ctx.lastToolMeta = null;
+  let result: unknown;
+  try {
+    result = await run(ctx, call.name, call.args);
+  } catch (err: any) {
+    result = { error: err?.message ?? String(err) };
+    if (recoveryDisabled) {
+      opts.recorder?.toolResult(logId, result, { ok: false, summary: `error: ${(result as any).error}`, durationMs: Date.now() - started });
+      throw err;
+    }
+  }
+  const ok = !(result && typeof result === 'object' && 'error' in (result as any));
+  const accepted = opts.recorder
+    ? opts.recorder.toolResult(logId, result, { ok, summary: summarise(call.name, call.args, result), durationMs: Date.now() - started, meta: ctx.lastToolMeta })
+    : true;
+  if (!accepted || opts.signal?.aborted) throw new RunCancelledError();
+  return result;
+}
+
+/** Which step ended up marked final (the event log's final_output records it for the trace view). */
+interface RunMarks {
+  finalStep?: number;
+}
+
+async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions, marks: RunMarks, onContext?: (ctx: ToolContext) => void): Promise<unknown> {
+  const { model = 'deepseek-chat', maxSteps = 8, temperature = 0.6 } = opts;
 
   const segmented = isSegmented(req);
   const userPrompt = buildUserPrompt(req);
@@ -296,6 +365,14 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userPrompt },
   ];
+  opts.recorder?.input({
+    request: req,
+    model,
+    maxSteps,
+    temperature,
+    recoveryDisabled: RECOVERY_DISABLED,
+    lessonIds: lessonBlock ? [...opts.lessons!.ids] : [],
+  });
   if (lessonBlock) {
     opts.stepTrace?.push({
       step: -1,
@@ -309,15 +386,18 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
   }
 
   for (let step = 0; step < maxSteps; step++) {
-    const response = await client.chat.completions.create({
-      model,
-      messages,
-      tools: toolDefinitions,
-      tool_choice: 'auto',
-      temperature,
-      max_tokens: MAX_OUTPUT_TOKENS,
-    });
-    addUsage(opts.usage, response);
+    const response = await complete(
+      opts,
+      {
+        model,
+        messages,
+        tools: toolDefinitions,
+        tool_choice: 'auto',
+        temperature,
+        max_tokens: MAX_OUTPUT_TOKENS,
+      },
+      { step },
+    );
 
     const msg = response.choices[0]?.message;
     if (!msg) throw new Error('Empty response from DeepSeek');
@@ -339,9 +419,10 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
       const text = (msg.content || '').trim();
       if (segmented) {
         opts.stepTrace?.push(stepRecord);
-        return sanitizeImageUrls(await writeSegmentedItinerary(req, opts, ctx, messages, text, step + 1), ctx);
+        return sanitizeImageUrls(await writeSegmentedItinerary(req, opts, ctx, messages, text, step + 1, marks), ctx);
       }
       stepRecord.isFinal = true;
+      marks.finalStep = step;
       opts.stepTrace?.push(stepRecord);
       if (RECOVERY_DISABLED) {
         // Recovery layer 2 off: let a parse failure propagate as-is.
@@ -354,14 +435,17 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
           role: 'user',
           content: `Your previous reply was not valid JSON. Even if some data was missing, you MUST emit a complete itinerary JSON now. Use general knowledge for any POI you could not search. ${ITINERARY_SCHEMA_HINT}`,
         });
-        const retry = await client.chat.completions.create({
-          model,
-          messages,
-          response_format: { type: 'json_object' },
-          temperature: 0.3,
-          max_tokens: MAX_OUTPUT_TOKENS,
-        });
-        addUsage(opts.usage, retry);
+        const retry = await complete(
+          opts,
+          {
+            model,
+            messages,
+            response_format: { type: 'json_object' },
+            temperature: 0.3,
+            max_tokens: MAX_OUTPUT_TOKENS,
+          },
+          { step, hidden: true, label: '(non-JSON final answer, repair retry)' },
+        );
         const retryText = retry.choices[0]?.message?.content || '{}';
         return sanitizeImageUrls(JSON.parse(stripJsonFences(retryText)), ctx);
       }
@@ -380,17 +464,9 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
           args = {};
         }
       }
-      let result: unknown;
-      if (RECOVERY_DISABLED) {
-        // Recovery layer 1 off: a tool exception propagates and aborts the run.
-        result = await runTool(ctx, fn.name, args);
-      } else {
-        try {
-          result = await runTool(ctx, fn.name, args);
-        } catch (err: any) {
-          result = { error: err.message ?? String(err) };
-        }
-      }
+      // Recovery layer 1 (inside execTool): a tool exception becomes { error }
+      // unless recovery is disabled, in which case it propagates and aborts the run.
+      const result = await execTool(opts, ctx, { id: call.id, name: fn.name, args, rawArguments: fn.arguments }, { step });
       if (opts.trace || opts.stepTrace) {
         const isError = !!(result && typeof result === 'object' && 'error' in (result as any));
         const resultSummary = summariseToolResult(fn.name, args, result);
@@ -414,22 +490,26 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
     );
   }
   if (segmented) {
-    return sanitizeImageUrls(await writeSegmentedItinerary(req, opts, ctx, messages, '', maxSteps), ctx);
+    return sanitizeImageUrls(await writeSegmentedItinerary(req, opts, ctx, messages, '', maxSteps, marks), ctx);
   }
   // Force a final answer.
   messages.push({
     role: 'user',
     content: `Stop calling tools and return the final itinerary JSON now. ${ITINERARY_SCHEMA_HINT}`,
   });
-  const final = await client.chat.completions.create({
-    model,
-    messages,
-    response_format: { type: 'json_object' },
-    temperature: 0.3,
-    max_tokens: MAX_OUTPUT_TOKENS,
-  });
-  addUsage(opts.usage, final);
+  const final = await complete(
+    opts,
+    {
+      model,
+      messages,
+      response_format: { type: 'json_object' },
+      temperature: 0.3,
+      max_tokens: MAX_OUTPUT_TOKENS,
+    },
+    { step: maxSteps, label: '(forced final answer after hitting the step cap)' },
+  );
   const text = final.choices[0]?.message?.content || '{}';
+  marks.finalStep = maxSteps;
   opts.stepTrace?.push({
     step: maxSteps,
     timestamp: new Date().toISOString(),
@@ -549,20 +629,24 @@ async function writeSegmentedItinerary(
   messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[],
   outlineText: string,
   firstStep: number,
+  marks: RunMarks,
 ): Promise<Record<string, any>> {
-  const { client, model = 'deepseek-chat' } = opts;
+  const { model = 'deepseek-chat' } = opts;
   let step = firstStep;
   const rawReplies: Array<{ label: string; content: string }> = [];
   const fail = (message: string) => new SegmentedGenerationError(`Segmented generation: ${message}`, rawReplies);
   const jsonCall = async (msgs: OpenAI.Chat.Completions.ChatCompletionMessageParam[], label: string) => {
-    const r = await client.chat.completions.create({
-      model,
-      messages: msgs,
-      response_format: { type: 'json_object' },
-      temperature: 0.3,
-      max_tokens: MAX_OUTPUT_TOKENS,
-    });
-    addUsage(opts.usage, r);
+    const r = await complete(
+      opts,
+      {
+        model,
+        messages: msgs,
+        response_format: { type: 'json_object' },
+        temperature: 0.3,
+        max_tokens: MAX_OUTPUT_TOKENS,
+      },
+      { step, label, segment: label },
+    );
     opts.stepTrace?.push({ step: step++, timestamp: new Date().toISOString(), reasoning: label, toolCalls: [], isFinal: false, segment: label });
     const content = r.choices[0]?.message?.content || '';
     rawReplies.push({ label: `${label}${r.choices[0]?.finish_reason === 'length' ? ' [finish_reason=length]' : ''}`, content });
@@ -575,6 +659,7 @@ async function writeSegmentedItinerary(
   // The model sometimes writes the whole itinerary anyway; if it parsed and is complete, keep it.
   if (outline && extractSegmentDays(outline).length === req.days) {
     if (opts.stepTrace?.length) opts.stepTrace[opts.stepTrace.length - 1].isFinal = true;
+    marks.finalStep = firstStep - 1;
     return reground({ ...outline, days: extractSegmentDays(outline) });
   }
   if (!outline || !Array.isArray(outline.dayThemes)) {
@@ -621,6 +706,7 @@ async function writeSegmentedItinerary(
     });
   }
   if (opts.stepTrace?.length) opts.stepTrace[opts.stepTrace.length - 1].isFinal = true;
+  marks.finalStep = step - 1;
 
   const { dayThemes: _themes, ...meta } = outline;
   return reground({ ...meta, days });
@@ -630,6 +716,7 @@ async function writeSegmentedItinerary(
     const places: any[] = (itinerary.days ?? []).flatMap((d: any) => (d?.slots ?? []).flatMap((s: any) => s?.places ?? []));
     let searches = 0;
     const record: AgentStepRecord = { step: step++, timestamp: new Date().toISOString(), reasoning: '(segmented: re-search ungrounded places)', toolCalls: [], isFinal: false, segment: 'reground' };
+    const meta: StepMeta = { step: record.step, label: record.reasoning, segment: 'reground' };
     for (const p of places) {
       if (!p?.name) continue;
       const known = () => ctx.allPois().find(poi => nameMatches(poi.name, String(p.name)));
@@ -642,8 +729,9 @@ async function writeSegmentedItinerary(
       const args = { keywords: String(p.name), region: req.destination, limit: 5 };
       let result: unknown;
       try {
-        result = await runTool(ctx, 'search_places', args);
+        result = await execTool(opts, ctx, { id: `reground-${searches}`, name: 'search_places', args }, meta);
       } catch (err: any) {
+        if (err instanceof RunCancelledError) throw err;
         result = { error: err?.message ?? String(err) };
       }
       const ok = !(result && typeof result === 'object' && 'error' in (result as any));
@@ -743,11 +831,24 @@ function stripJsonFences(text: string): string {
  */
 export async function generateItinerary(req: PlanningRequest, opts: RunAgentOptions): Promise<unknown> {
   let ctxRef: ToolContext | null = null;
+  const rec = opts.recorder;
+  const detach = cancelOnAbort(rec, opts.signal);
+  const marks: RunMarks = {};
   try {
-    return await generateItineraryCore(req, opts, ctx => {
+    const itinerary = await generateItineraryCore(req, opts, marks, ctx => {
       ctxRef = ctx;
     });
+    rec?.final({ finalStep: marks.finalStep ?? null, itinerary });
+    void rec?.finish('ok');
+    return itinerary;
+  } catch (err) {
+    const cancelled = err instanceof RunCancelledError || !!opts.signal?.aborted;
+    rec?.error(err);
+    void rec?.finish(cancelled ? 'cancelled' : 'error');
+    if (cancelled && !(err instanceof RunCancelledError)) throw new RunCancelledError();
+    throw err;
   } finally {
+    detach();
     if (opts.pois && ctxRef) {
       const seen = new Set(opts.pois.map(p => p.id));
       for (const p of (ctxRef as ToolContext).allPois()) if (!seen.has(p.id)) opts.pois.push(p);

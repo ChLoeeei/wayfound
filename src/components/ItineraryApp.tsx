@@ -107,6 +107,17 @@ export default function ItineraryApp() {
   const [editBusy, setEditBusy] = useState(false);
   const [photo, setPhoto] = useState<PhotoState | null>(null);
   const itineraryRef = useRef<Itinerary | null>(null);
+  // The generation / replan request in flight. Starting a new one aborts it:
+  // the server then cancels that run (its pending tool calls are logged as
+  // cancelled) and its late answer is never applied over the newer plan.
+  const inflightRef = useRef<AbortController | null>(null);
+  const startRequest = () => {
+    inflightRef.current?.abort();
+    const controller = new AbortController();
+    inflightRef.current = controller;
+    return controller;
+  };
+  useEffect(() => () => inflightRef.current?.abort(), []);
   itineraryRef.current = itinerary;
 
   const [exporting, setExporting] = useState(false);
@@ -180,6 +191,8 @@ export default function ItineraryApp() {
   };
 
   const runGeneration = async (input: PlanningInput) => {
+    const request = startRequest();
+    setEditBusy(false); // a replan this supersedes no longer clears it itself
     setStage('generating');
     setError('');
     setSavedSuccess(false);
@@ -192,6 +205,7 @@ export default function ItineraryApp() {
       const res = await fetch(`${process.env.API_BASE_URL}/api/generate-itinerary`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: request.signal,
         body: JSON.stringify({
           destination: input.destination,
           days,
@@ -210,6 +224,7 @@ export default function ItineraryApp() {
       });
 
       const data = await res.json().catch(() => null);
+      if (request.signal.aborted) return;
       if (!res.ok) throw apiErrorFrom(res, data, t('actions.generateFailed'));
 
       const it = data as Itinerary;
@@ -227,6 +242,7 @@ export default function ItineraryApp() {
       updateMemory(updatedMemory);
       void extractFromSession(input);
     } catch (err: any) {
+      if (request.signal.aborted) return;
       setError(describeApiError(err, t));
       setStage('idle');
     }
@@ -265,11 +281,13 @@ export default function ItineraryApp() {
   const runReplan = async (plan: EditPlan) => {
     const current = itineraryRef.current;
     if (!current) return;
+    const request = startRequest();
     setEditBusy(true);
     try {
       const res = await fetch(`${process.env.API_BASE_URL}/api/replan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: request.signal,
         body: JSON.stringify({
           itinerary: current,
           plan,
@@ -282,6 +300,7 @@ export default function ItineraryApp() {
         }),
       });
       const data = (await res.json().catch(() => null)) as ReplanResponse & { error?: string };
+      if (request.signal.aborted) return;
       if (!res.ok) throw apiErrorFrom(res, data, `HTTP ${res.status}`);
       if (data.ok === true) {
         ensurePlaceIds(data.itinerary);
@@ -302,9 +321,10 @@ export default function ItineraryApp() {
         say(t('conversation.editFailed', { error: data.message }), 'error');
       }
     } catch (err: any) {
+      if (request.signal.aborted) return;
       say(t('conversation.editFailed', { error: describeApiError(err, t) }), 'error');
     } finally {
-      setEditBusy(false);
+      if (inflightRef.current === request) setEditBusy(false);
     }
   };
 

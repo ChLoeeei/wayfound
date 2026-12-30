@@ -34,6 +34,7 @@ vi.mock('../../server/tools/index', () => {
 });
 
 import { replanItinerary, seedKeywords } from '../../server/replan';
+import { MemorySink, RunRecorder, stepsFromEvents } from '../../server/events';
 import type { EditPlan } from '../../server/editParse';
 import type { Itinerary, Place } from '../../src/types';
 
@@ -199,5 +200,25 @@ describe('replanItinerary', () => {
     expect(r.ok).toBe(false);
     if (!('reason' in r) || r.reason !== 'invalid') throw new Error(JSON.stringify(r));
     expect(r.issues.join(' ')).toContain('poiId missing or unknown');
+  });
+  it('logs the replan as events: the trace view derived from them equals stepTrace', async () => {
+    const { client } = clientReplying(
+      { tool: 'search_places', args: { keywords: 'market', region: 'Kyoto' } },
+      JSON.stringify({ slots: [{ dayNumber: 1, period: 'afternoon', places: [{ id: 'new', poiId: 'poi-nishiki', name: 'Nishiki Market', type: 'shopping', coordinates: { lat: 1, lng: 1 }, estimatedCost: 50, duration: 90 }] }] }),
+    );
+    const sink = new MemorySink();
+    const recorder = new RunRecorder(sink, { kind: 'replan' });
+    const stepTrace: any[] = [];
+    const r = await replanItinerary(
+      { itinerary: base, plan: plan({ targetSlots: [{ dayNumber: 1, period: 'afternoon', slotId: 'slot-c' }], add: [{ what: 'a food market' }] }), budgetCap: 1000 },
+      { client, stepTrace, recorder },
+    );
+    expect(r.ok).toBe(true);
+    await recorder.finish('ok');
+    const stored = (await sink.readRun(recorder.runId))!;
+    expect(stored.run.status).toBe('ok');
+    const noTime = (xs: any[]) => xs.map(({ timestamp: _t, ...x }) => x);
+    expect(noTime(stepsFromEvents(stored.events))).toEqual(noTime(stepTrace));
+    expect(stored.events.map(e => e.type)).toEqual(expect.arrayContaining(['user_input', 'tool_call', 'tool_result', 'model_request', 'model_response', 'validation', 'itinerary_change', 'final_output']));
   });
 });

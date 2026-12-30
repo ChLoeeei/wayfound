@@ -19,7 +19,8 @@ import type { Itinerary, Place, PlaceType, SlotPeriod } from '../src/types';
 import { PERIOD_ORDER } from '../src/lib/itineraryOps';
 import { ToolContext, runTool, toolDefinitions } from './tools/index';
 import { parseLngLat } from './tools/provider';
-import { type AgentStepRecord, type AgentUsage, type ToolCallRecord, MAX_OUTPUT_TOKENS, addUsage, nameMatches, parseJsonLoose } from './agent';
+import { type AgentStepRecord, type AgentUsage, type ToolCallRecord, MAX_OUTPUT_TOKENS, complete, execTool, nameMatches, parseJsonLoose } from './agent';
+import { RunCancelledError, cancelOnAbort, type RunRecorder } from './events';
 import { type EditPlan, type EditTarget, lockedTargets } from './editParse';
 import { structureItinerary } from './structure';
 import { type ValidationResult, validateReplan, violatesAvoid } from './replanValidate';
@@ -44,6 +45,10 @@ export interface ReplanOptions {
   trace?: ToolCallRecord[];
   stepTrace?: AgentStepRecord[];
   usage?: AgentUsage;
+  /** Event log for this run (server/events/); finished when replanItinerary returns. */
+  recorder?: RunRecorder;
+  /** Aborting cancels the run: pending tool calls are logged as cancelled and their results dropped. */
+  signal?: AbortSignal;
   /** Eval hook: every model answer before validation, with its verdict. */
   onCandidate?: (info: { attempt: number; candidate: Itinerary; validation: ValidationResult; rawAnswer: string }) => void;
 }
@@ -61,7 +66,8 @@ export type ReplanResult =
     }
   | { ok: false; reason: 'locked'; lockedSlotIds: string[] }
   | { ok: false; reason: 'invalid'; issues: string[]; attempt: number }
-  | { ok: false; reason: 'error'; message: string };
+  | { ok: false; reason: 'error'; message: string }
+  | { ok: false; reason: 'cancelled' };
 
 const PLACE_TYPES: PlaceType[] = ['attraction', 'restaurant', 'hotel', 'shopping', 'cafe', 'nightlife', 'leisure'];
 const newPlaceId = () => `p-${randomBytes(4).toString('hex')}`;
@@ -265,7 +271,30 @@ function applyModelSlots(req: ReplanRequest, targets: EditTarget[], answer: unkn
 }
 
 export async function replanItinerary(req: ReplanRequest, opts: ReplanOptions): Promise<ReplanResult> {
-  const { client, model = 'deepseek-chat', maxSteps = 6, temperature = 0.4 } = opts;
+  const rec = opts.recorder;
+  const detach = cancelOnAbort(rec, opts.signal);
+  rec?.input({ itinerary: req.itinerary, plan: req.plan, language: req.language, avoid: req.avoid, budgetCap: req.budgetCap, people: req.people, preferences: req.preferences, specialNeeds: req.specialNeeds });
+  try {
+    const finalSteps: number[] = [];
+    const result = await replanCore(req, opts, finalSteps);
+    if (result.ok) {
+      rec?.itineraryChange({ changedPlaceIds: result.changedPlaceIds, removedPlaceIds: result.removedPlaceIds, attempt: result.attempt, modelCalled: result.modelCalled });
+      rec?.final({ finalSteps, itinerary: result.itinerary });
+    } else {
+      rec?.final({ finalSteps, failure: result });
+    }
+    void rec?.finish(result.ok ? 'ok' : 'reason' in result && result.reason === 'cancelled' ? 'cancelled' : 'error');
+    return result;
+  } finally {
+    detach();
+  }
+}
+
+/** `finalSteps` collects the steps whose answer was validated (the trace view marks them final). */
+async function replanCore(req: ReplanRequest, opts: ReplanOptions, finalSteps: number[]): Promise<ReplanResult> {
+  // Tool errors always become { error } here (the replanner has no recovery switch).
+  const toolImpl = { run: runTool, summarise: (name: string, _args: Record<string, any>, result: unknown) => summarise(name, result), recoveryDisabled: false };
+  const { model = 'deepseek-chat', maxSteps = 6, temperature = 0.4 } = opts;
   const plan = req.plan;
   const targets = plan.targetSlots;
   if (plan.intent === 'unclear' || targets.length === 0) return { ok: false, reason: 'error', message: 'nothing to replan' };
@@ -306,12 +335,7 @@ export async function replanItinerary(req: ReplanRequest, opts: ReplanOptions): 
       const calls = seeds.map((keywords, i) => ({ id: `seed-${i}`, args: { keywords, region: req.itinerary.destination, limit: 8 } }));
       messages.push({ role: 'assistant', content: '', tool_calls: calls.map(c => ({ id: c.id, type: 'function' as const, function: { name: 'search_places', arguments: JSON.stringify(c.args) } })) });
       for (const c of calls) {
-        let result: unknown;
-        try {
-          result = await runTool(ctx, 'search_places', c.args);
-        } catch (err: any) {
-          result = { error: err?.message ?? String(err) };
-        }
+        const result = await execTool(opts, ctx, { id: c.id, name: 'search_places', args: c.args }, { step, label: record.reasoning, segment: 'replan-seed' }, toolImpl);
         const ok = !(result && typeof result === 'object' && 'error' in (result as any));
         const summary = summarise('search_places', result);
         opts.trace?.push({ step, name: 'search_places', args: c.args, ok, resultSummary: summary });
@@ -321,8 +345,7 @@ export async function replanItinerary(req: ReplanRequest, opts: ReplanOptions): 
       opts.stepTrace?.push(record);
     }
     while (step < maxSteps) {
-      const response = await client.chat.completions.create({ model, messages, tools: toolDefinitions, tool_choice: 'auto', temperature, max_tokens: MAX_OUTPUT_TOKENS });
-      addUsage(opts.usage, response);
+      const response = await complete(opts, { model, messages, tools: toolDefinitions, tool_choice: 'auto', temperature, max_tokens: MAX_OUTPUT_TOKENS }, { step, segment: 'replan' });
       const msg = response.choices[0]?.message;
       if (!msg) throw new Error('Empty response from DeepSeek');
       messages.push(msg);
@@ -336,12 +359,7 @@ export async function replanItinerary(req: ReplanRequest, opts: ReplanOptions): 
           } catch {
             args = {};
           }
-          let result: unknown;
-          try {
-            result = await runTool(ctx, call.function.name, args);
-          } catch (err: any) {
-            result = { error: err?.message ?? String(err) };
-          }
+          const result = await execTool(opts, ctx, { id: call.id, name: call.function.name, args, rawArguments: call.function.arguments }, { step, segment: 'replan' }, toolImpl);
           const ok = !(result && typeof result === 'object' && 'error' in (result as any));
           const summary = summarise(call.function.name, result);
           opts.trace?.push({ step, name: call.function.name, args, ok, resultSummary: summary });
@@ -353,12 +371,14 @@ export async function replanItinerary(req: ReplanRequest, opts: ReplanOptions): 
         continue;
       }
       record.isFinal = true;
+      finalSteps.push(step);
       opts.stepTrace?.push(record);
       step++;
       const answer = parseJsonLoose(msg.content || '{}');
       const after = applyModelSlots(req, targets, answer, ctx);
       const poiIds = ctx.allPois().map(p => p.id);
       const v = validateReplan(req.itinerary, after, targets, { poiIds, avoid, budgetCap: req.budgetCap });
+      opts.recorder?.validation({ attempt, ok: v.ok, issues: v.issues, changedPlaceIds: v.changedPlaceIds, removedPlaceIds: v.removedPlaceIds });
       opts.onCandidate?.({ attempt, candidate: after, validation: v, rawAnswer: (msg.content || '').slice(0, 4000) });
       if (v.ok && v.changedPlaceIds.length === 0) {
         v.issues.push('no stop was changed');
@@ -370,6 +390,8 @@ export async function replanItinerary(req: ReplanRequest, opts: ReplanOptions): 
     }
     return { ok: false, reason: 'invalid', issues: ['the replanner ran out of steps'], attempt };
   } catch (err: any) {
+    if (err instanceof RunCancelledError || opts.signal?.aborted) return { ok: false, reason: 'cancelled' };
+    opts.recorder?.error(err);
     return { ok: false, reason: 'error', message: err?.message ?? String(err) };
   }
 }
