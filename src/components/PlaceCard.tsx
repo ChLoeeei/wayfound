@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { Star, ExternalLink, Trash2, ChevronDown, GripVertical, Lock, LockOpen, RefreshCw } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import type { Place, SlotPeriod } from '../types';
+import type { Itinerary, Place, SlotPeriod } from '../types';
 import { PERIOD_ORDER, proxyImageUrl } from '../lib/itineraryOps';
 import { useT } from '../i18n';
+import { placeMapLink } from '../lib/mapLinks';
 
 interface PlaceCardProps {
   place: Place;
@@ -26,6 +27,8 @@ interface PlaceCardProps {
   changed?: boolean;
   /** Disable replace while another edit is running. */
   editBusy?: boolean;
+  /** The trip's map provider and destination: which map the "Open in …" link goes to (plan item 44). */
+  trip?: Pick<Itinerary, 'mapProvider' | 'destination'>;
 }
 
 /**
@@ -48,7 +51,9 @@ export default function PlaceCard({
   onReplace,
   changed,
   editBusy,
+  trip,
 }: PlaceCardProps) {
+  const mapLink = placeMapLink(place, trip ?? { destination: '' });
   const t = useT();
   const [expanded, setExpanded] = useState(false);
 
@@ -171,13 +176,14 @@ export default function PlaceCard({
                 </a>
               )}
               <a
-                href={`https://ditu.amap.com/search?query=${encodeURIComponent(place.name)}`}
+                href={mapLink.href}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={e => e.stopPropagation()}
                 className="inline-flex items-center gap-1"
+                data-testid={`place-map-link-${place.id}`}
               >
-                {t('place.openInAmap')} <ExternalLink size={11} />
+                {t(mapLink.labelKey)} <ExternalLink size={11} />
               </a>
             </div>
           </div>

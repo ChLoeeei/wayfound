@@ -6,6 +6,7 @@ import ItineraryPane from './ItineraryPane';
 import MapPane from './MapPane';
 import { Logo } from './TopBar';
 import { useT } from '../i18n';
+import { ApiError } from '../lib/apiError';
 
 interface SharedItineraryViewProps {
   shareId: string;
@@ -30,7 +31,12 @@ export default function SharedItineraryView({ shareId }: SharedItineraryViewProp
         setItinerary(data);
         setActiveDay(data?.days[0]?.dayNumber ?? 1);
       })
-      .catch(e => !cancelled && setError(e.message ?? t('shared.loadFailed')))
+      .catch(e => {
+        if (cancelled) return;
+        // A Google trip whose names could not be fetched right now: try later, never another map's data.
+        if (e instanceof ApiError && e.code === 'google_unavailable') setError(t('shared.googleUnavailable'));
+        else setError(t('shared.loadFailed'));
+      })
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;

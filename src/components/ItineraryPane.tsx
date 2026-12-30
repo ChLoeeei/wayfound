@@ -395,6 +395,7 @@ export default function ItineraryPane({
                             )}
                             <PlaceCard
                               place={place}
+                              trip={itinerary}
                               index={idx}
                               period={slot.period}
                               isSelected={selectedPlaceId === place.id}

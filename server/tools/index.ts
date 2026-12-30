@@ -104,6 +104,8 @@ export class ToolContext implements PipelineContext {
    * sanitizeImageUrls in ../agent.ts.
    */
   readonly servedPhotoUrls = new Set<string>();
+  /** Every web link a tool returned this run; a place's `externalUrl` must be one of them (plan item 45). */
+  readonly servedLinks = new Set<string>();
 
   /**
    * `mapProvider` should come from decideMapProvider (server/maps) or the
@@ -222,6 +224,7 @@ async function executeTool(ctx: ToolContext, name: string, args: Record<string, 
         () => wikivoyage.getDestinationContext(dest, t),
         r => !!r,
       );
+      if (result?.url) ctx.servedLinks.add(result.url);
       return result ?? { error: 'No Wikivoyage article found for this destination.' };
     }
     default:

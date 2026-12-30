@@ -1,3 +1,5 @@
+import { stripGoogleContent } from './lib/shareable';
+import { apiErrorFrom } from './lib/apiError';
 import { createClient, Session, User } from '@supabase/supabase-js';
 import { Itinerary } from './types';
 
@@ -54,7 +56,8 @@ export const saveItinerary = async (itinerary: Itinerary) => {
     .from('itineraries')
     .insert({
       user_id: user.id,
-      payload: itinerary,
+      // Google trips are stored with place ids only (Google terms); /api/hydrate fills them in when opened.
+      payload: stripGoogleContent(itinerary),
       created_at: now,
       updated_at: now,
       is_public: false,
@@ -95,45 +98,25 @@ export const loadUserItineraries = async () => {
 };
 
 /**
- * Persist an itinerary as public and return its id for the share link.
- * Allowed without login (RLS policy permits anon insert when is_public=true).
+ * Share a trip: the server stores an allow-listed copy (Google trips as place
+ * ids only) and returns its id for the link (plan Sprint 4, migration 0006).
  */
-export const shareItinerary = async (itinerary: Itinerary) => {
-  const { data: { user } } = await supabase.auth.getUser();
-  const now = new Date().toISOString();
-  const { data, error } = await supabase
-    .from('itineraries')
-    .insert({
-      user_id: user?.id ?? null,
-      payload: itinerary,
-      created_at: now,
-      updated_at: now,
-      is_public: true,
-    })
-    .select('id')
-    .single();
-
-  if (error) {
-    console.error('Supabase share error:', error);
-    throw error;
-  }
-
+export const shareItinerary = async (itinerary: Itinerary): Promise<string | null> => {
+  const res = await fetch(`${process.env.API_BASE_URL}/api/share`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ itinerary }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw apiErrorFrom(res, data, `HTTP ${res.status}`);
   return data?.id ?? null;
 };
 
-/** Read-only fetch of a public itinerary by id. */
+/** Read-only fetch of a shared trip by id, through the server (Google trips are filled back in there). */
 export const loadPublicItinerary = async (id: string): Promise<Itinerary | null> => {
-  const { data, error } = await supabase
-    .from('itineraries')
-    .select('id, payload, is_public')
-    .eq('id', id)
-    .eq('is_public', true)
-    .maybeSingle();
-
-  if (error) {
-    console.error('Supabase load public error:', error);
-    return null;
-  }
-  if (!data) return null;
-  return data.payload as Itinerary;
+  const res = await fetch(`${process.env.API_BASE_URL}/api/shared/${encodeURIComponent(id)}`);
+  if (res.status === 404) return null;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw apiErrorFrom(res, data, `HTTP ${res.status}`);
+  return data as Itinerary;
 };

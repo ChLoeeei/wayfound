@@ -144,6 +144,12 @@ export interface Itinerary {
    * destination then decides, as before).
    */
   mapProvider?: 'amap' | 'google' | 'free';
+  /**
+   * "ids-only": a stored Google trip whose stops keep only Google place ids
+   * (Google terms); the server fills names and coordinates back in when it
+   * is opened (src/lib/shareable.ts, server/shares.ts).
+   */
+  googleContent?: 'ids-only';
   createdAt?: string;
   updatedAt?: string;
   /**

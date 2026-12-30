@@ -142,3 +142,13 @@ describe('record and replay modes (plan item 21)', () => {
     expect(() => toolCacheMode()).toThrow(/must be/);
   });
 });
+
+describe('externalUrl (plan item 45)', () => {
+  it('keeps a "View details" link only when a tool returned it', () => {
+    const wiki = 'https://en.wikivoyage.org/wiki/Tokyo';
+    const itin: any = { days: [{ slots: [{ places: [{ name: 'A', externalUrl: 'https://www.google.com/maps/search/?api=1&query=A' }, { name: 'B', externalUrl: wiki }] }] }] };
+    sanitizeImageUrls(itin, { servedPhotoUrls: new Set(), servedLinks: new Set([wiki]) });
+    expect(itin.days[0].slots[0].places[0].externalUrl).toBeUndefined();
+    expect(itin.days[0].slots[0].places[1].externalUrl).toBe(wiki);
+  });
+});

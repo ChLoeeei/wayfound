@@ -826,17 +826,21 @@ async function writeSegmentedItinerary(
  * Keeps a place's `imageUrl` only if it is a photoUrl a tool actually
  * returned this run; anything else is model-invented (confirmed live: a
  * Sensō-ji card got an unrelated Unsplash portrait) and is blanked so the
- * UI shows no image instead of a wrong one. Mutates and returns `itinerary`.
+ * UI shows no image instead of a wrong one. Same for `externalUrl` (the
+ * "View details" link, plan item 45): kept only when a tool returned that
+ * exact link (the map tools return none today; the model used to make up
+ * search links). Mutates and returns `itinerary`.
  */
-export function sanitizeImageUrls<T>(itinerary: T, ctx: Pick<ToolContext, 'servedPhotoUrls'>): T {
+export function sanitizeImageUrls<T>(itinerary: T, ctx: Pick<ToolContext, 'servedPhotoUrls'> & { servedLinks?: Set<string> }): T {
   const days = (itinerary as any)?.days;
   if (!Array.isArray(days)) return itinerary;
+  const links = ctx.servedLinks ?? new Set<string>();
   for (const day of days) {
     for (const slot of Array.isArray(day?.slots) ? day.slots : []) {
       for (const place of Array.isArray(slot?.places) ? slot.places : []) {
-        if (place && typeof place === 'object' && place.imageUrl && !ctx.servedPhotoUrls.has(place.imageUrl)) {
-          place.imageUrl = '';
-        }
+        if (!place || typeof place !== 'object') continue;
+        if (place.imageUrl && !ctx.servedPhotoUrls.has(place.imageUrl)) place.imageUrl = '';
+        if (place.externalUrl && !links.has(place.externalUrl)) delete place.externalUrl;
       }
     }
   }

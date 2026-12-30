@@ -11,6 +11,7 @@ import { generateItinerary, type PlanningRequest, type ToolCallRecord } from "./
 import { parseLngLat } from "./server/tools/provider";
 import { chooseTripProvider, decideMapProvider, getMapAdapter, isMapProviderId, type MapProviderId } from "./server/maps";
 import { setGoogleUsageGate } from "./server/maps/google";
+import { GoogleContentUnavailableError, ShareUnavailableError, hydrateGoogleTrip, loadSharedTrip, shareTrip } from "./server/shares";
 import { computeSourceAttributions, computeGroundingWarning } from "./server/tools/attributions";
 import { getLiveLibrary, lessonsForRequest } from "./server/experience/live";
 import { ungroundedPlaceNames } from "./server/grounding";
@@ -481,6 +482,45 @@ async function startServer() {
   // demo project's debug aid, not something to rely on for anything
   // actually sensitive. REQUEST_ID_PATTERN both validates the param and
   // doubles as the path-traversal guard before touching the filesystem.
+  // Sharing (plan Sprint 4, migration 0006): written and read by the server only, one row by id.
+  app.post("/api/share", limited(1), async (req, res) => {
+    try {
+      const it = (req.body as { itinerary?: any })?.itinerary;
+      if (!it?.days || !Array.isArray(it.days)) return res.status(400).json({ error: "itinerary is required." });
+      res.json({ id: await shareTrip(it) });
+    } catch (error: any) {
+      if (error instanceof ShareUnavailableError) return res.status(503).json({ error: error.message, code: "share_unavailable" });
+      console.error("Error sharing:", error);
+      res.status(500).json({ error: "Failed to share." });
+    }
+  });
+
+  app.get("/api/shared/:id", limited(1), async (req, res) => {
+    try {
+      const it = await loadSharedTrip(req.params.id);
+      if (!it) return res.status(404).json({ error: "Not found.", code: "not_found" });
+      res.json(it);
+    } catch (error: any) {
+      if (error instanceof GoogleContentUnavailableError) return res.status(503).json({ error: error.message, code: "google_unavailable" });
+      if (error instanceof ShareUnavailableError) return res.status(503).json({ error: error.message, code: "share_unavailable" });
+      console.error("Error loading a shared trip:", error);
+      res.status(500).json({ error: "Failed to load." });
+    }
+  });
+
+  // A saved Google trip (ids only, Google terms) gets its names and coordinates back.
+  app.post("/api/hydrate", limited(1), async (req, res) => {
+    try {
+      const it = (req.body as { itinerary?: any })?.itinerary;
+      if (!it?.days) return res.status(400).json({ error: "itinerary is required." });
+      res.json(await hydrateGoogleTrip(it));
+    } catch (error: any) {
+      if (error instanceof GoogleContentUnavailableError) return res.status(503).json({ error: error.message, code: "google_unavailable" });
+      console.error("Error filling in a trip:", error);
+      res.status(500).json({ error: "Failed to load." });
+    }
+  });
+
   // What this configuration shows (client buttons, panel tabs). No secrets here.
   app.get("/api/config", (_req, res) => {
     // The browser key is public by design (restricted by HTTP referrer in Google Cloud); the server key never leaves the server.

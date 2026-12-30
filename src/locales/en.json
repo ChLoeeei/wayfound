@@ -194,6 +194,7 @@
     "moveTo": "Move to",
     "viewDetails": "View details",
     "openInAmap": "Open in Amap",
+    "openInGoogleMaps": "Open in Google Maps",
     "hours": "{hours}h",
     "free": "Free",
     "types": {
@@ -380,6 +381,7 @@
     "notFound": "Itinerary not found",
     "notPublic": "This itinerary does not exist or is not public",
     "loadFailed": "Failed to load",
+    "googleUnavailable": "This trip uses Google Maps places that cannot be loaded right now. Please try again later.",
     "readOnly": "Shared view · read-only",
     "createOwn": "Create your own itinerary",
     "backHome": "Back to home"

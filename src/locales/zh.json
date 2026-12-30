@@ -194,6 +194,7 @@
     "moveTo": "移到",
     "viewDetails": "查看详情",
     "openInAmap": "在高德地图打开",
+    "openInGoogleMaps": "在 Google 地图打开",
     "hours": "{hours} 小时",
     "free": "免费",
     "types": {
@@ -380,6 +381,7 @@
     "notFound": "没有找到这份行程",
     "notPublic": "这份行程不存在或未公开",
     "loadFailed": "加载失败",
+    "googleUnavailable": "这份行程的 Google 地图地点暂时无法加载，请稍后再看。",
     "readOnly": "分享视图 · 只读",
     "createOwn": "创建你自己的行程",
     "backHome": "返回首页"
