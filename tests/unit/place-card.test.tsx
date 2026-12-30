@@ -184,4 +184,16 @@ describe('PlaceCard', () => {
     expect(screen.queryByTestId('place-actions-p1')).toBeNull();
     expect(screen.queryByTestId('place-drag-p1')).toBeNull();
   });
+
+  it('the meta line shows the stay duration, and opening hours only in the details (two different strings)', () => {
+    render(
+      <Wrap>
+        <PlaceCard {...baseProps} place={{ ...baseProps.place, duration: 90, openingHours: 'Mo-Su 09:00-17:00', aiNote: 'n' }} />
+      </Wrap>,
+    );
+    expect(screen.getByTestId('place-card-p1').textContent).toMatch(/1\.5h/);
+    expect(screen.getByTestId('place-card-p1').textContent).not.toMatch(/Hours:/);
+    fireEvent.click(screen.getByTestId('place-note-p1'));
+    expect(screen.getByTestId('place-details-p1').textContent).toMatch(/Hours: Mo-Su 09:00-17:00/);
+  });
 });

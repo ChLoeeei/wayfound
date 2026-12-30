@@ -207,7 +207,7 @@
     "viewDetails": "View details",
     "openInAmap": "Open in Amap",
     "openInGoogleMaps": "Open in Google Maps",
-    "hours": "Hours: {hours}",
+    "hours": "{hours}h",
     "free": "Free",
     "types": {
       "attraction": "Attraction",
@@ -231,7 +231,8 @@
     "hoursOutside": "May be outside opening hours",
     "reservation": "Booking needed",
     "fromScreenshot": "From your screenshot",
-    "fromLink": "From your link"
+    "fromLink": "From your link",
+    "openingHours": "Hours: {hours}"
   },
   "search": {
     "title": "Add a place",

@@ -386,7 +386,7 @@ export default function PlaceCard({
             </figure>
           )}
           {place.aiNote && <p className="m-0 text-sm text-text-main/90 leading-relaxed">{place.aiNote}</p>}
-          {place.openingHours && <p className="m-0 text-[12px] text-text-muted">{t('place.hours', { hours: place.openingHours })}</p>}
+          {place.openingHours && <p className="m-0 text-[12px] text-text-muted">{t('place.openingHours', { hours: place.openingHours })}</p>}
         </div>
       )}
     </article>

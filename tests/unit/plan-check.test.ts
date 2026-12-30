@@ -76,6 +76,14 @@ describe('plan rules (item 24)', () => {
     expect(issues.map(i => i.kind).sort()).toEqual(['closed', 'day_window', 'unverified']);
     expect(dayDate('2027-01-05', 2)).toBe('2027-01-06');
   });
+  it('the same chain twice is a repeat (branch ignored); the hotel may come back', async () => {
+    const { baseName } = await import('../../server/planCheck');
+    expect(baseName('方砖厂69号炸酱面(南锣鼓巷店)')).toBe(baseName('方砖厂69号炸酱面（前门店）'));
+    const two = { title: 't', destination: '北京', startDate: '', endDate: '', days: [1, 2].map(n => ({ dayNumber: n, slots: [{ period: 'morning', places: [stop(`方砖厂69号炸酱面(店${n})`, { type: 'restaurant' }), stop('Hotel', { type: 'hotel' })] }] })) } as any;
+    const issues = checkPlan(two, { pois: [1, 2].map(n => ({ id: `z${n}`, name: `方砖厂69号炸酱面(店${n})`, address: '', location: '116.4,39.9', type: '' })).concat([{ id: 'h', name: 'Hotel', address: '', location: '116.4,39.9', type: '' }]) });
+    expect(issues.map(i => [i.kind, i.day])).toEqual([['repeated', 2]]);
+  });
+
   it('too many stops, a long hop and an over-budget day', () => {
     const many = Array.from({ length: 7 }, (_, i) => stop(`P${i}`, { estimatedCost: 300 }));
     many[6].coordinates = { lat: 35.2, lng: 139.0 };
@@ -115,7 +123,7 @@ describe('check and repair inside the run', () => {
     expect(requests[2].messages[1].content).toMatch(/景山公园.*replace it/);
     const checks = recorder.events.filter(e => e.type === 'validation').map(e => e.payload);
     expect(checks[0].issues.map((i: any) => i.kind)).toEqual(['unverified']);
-    expect(checks[1]).toMatchObject({ changesApplied: 1, unverifiedRemoved: 0, issues: [] });
+    expect(checks[1]).toMatchObject({ round: 1, changesApplied: 1, unverifiedRemoved: 0, issues: [] });
   });
 
   it('a repair that names a place no search returned is skipped, and the made-up stop is removed', async () => {
@@ -142,5 +150,23 @@ describe('check and repair inside the run', () => {
     expect(requests[0].messages[1].content).toMatch(/only ONE stop on day 1: dinner near the hotel/);
     expect(requests[0].messages[1].content).toMatch(/Day 2: finish the last stop by 15:05/); // 16:00 train − 25 min there − 30 min before
     expect(it.dayWindows === undefined).toBe(true); // set by the plan check, off here
+  });
+
+  it('a repair that brings in a new problem gets a second round (closed on that weekday, seen live)', async () => {
+    const hours = '周二至周日 09:00-17:00 周一闭馆';
+    searchResults['博物馆'] = [{ ...poi('故宫博物院'), openingHours: hours }, { ...poi('中国国家博物馆'), openingHours: hours }, { ...poi('景山公园'), openingHours: '周一至周日 06:30-20:00' }];
+    const replies: any[] = [
+      { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'search_places', arguments: '{"keywords":"博物馆"}' } }] },
+      { role: 'assistant', content: plan(['故宫博物院']) },
+      { role: 'assistant', content: JSON.stringify({ changes: [{ day: 1, replace: '故宫博物院', with: { name: '中国国家博物馆' } }] }) },
+      { role: 'assistant', content: JSON.stringify({ changes: [{ day: 1, replace: '中国国家博物馆', with: { name: '景山公园' } }] }) },
+    ];
+    const requests: any[] = [];
+    const client: any = { chat: { completions: { create: async (b: any) => (requests.push(b), { choices: [{ message: replies.shift(), finish_reason: 'stop' }], usage: {} }) } } };
+    const it: any = await generateItinerary({ destination: '北京', days: 1, people: 1, preferences: [], startDate: '2027-01-04', endDate: '2027-01-04' }, { client, mapProvider: 'amap' });
+    expect(it.days[0].slots[0].places.map((p: any) => p.name)).toEqual(['景山公园']);
+    expect(requests[2].messages[1].content).toMatch(/day 1 = Monday 2027-01-04/);
+    expect(requests[2].messages[1].content).toMatch(/中国国家博物馆 \| .* \| 周二至周日 09:00-17:00 周一闭馆/);
+    expect(requests).toHaveLength(4);
   });
 });

@@ -5,7 +5,7 @@ import { parseLngLat } from './tools/provider';
 import type { MapProviderId } from './maps';
 import type { TripLogistics } from '../src/types';
 import { computeTripWindows } from './logistics';
-import { annotateHours, checkPlan, poiFor, type PlanIssue } from './planCheck';
+import { annotateHours, checkPlan, dayDate, poiFor, type PlanIssue } from './planCheck';
 import { repackTimes } from '../src/lib/schedule';
 import { normalizePlaceType } from '../src/lib/placeTypes';
 import type { Poi } from './tools/provider';
@@ -826,6 +826,22 @@ async function fillOpeningHours(itinerary: Record<string, any>, ctx: ToolContext
   }
 }
 
+export const MAX_REPAIR_ROUNDS = 2;
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const weekdayOf = (date: string | undefined) => (date ? WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()] : '');
+
+/** The searched places for the repair prompt, with opening hours where the provider gave them. */
+function repairCandidates(pois: Poi[]): string {
+  return pois
+    .slice(0, MAX_GROUNDING_LIST)
+    .map(p => {
+      const [lng, lat] = (p.location || '').split(',');
+      return `- ${p.name} | ${p.type || '?'} | ${lat ?? '?'},${lng ?? '?'}${p.rating ? ` | ★${p.rating}` : ''}${p.openingHours ? ` | ${p.openingHours.slice(0, 120)}` : ''}`;
+    })
+    .join('\n');
+}
+
 /** Step numbers of the plan check (after the agent's own steps, which stay below 100). */
 const CHECK_STEP = 100;
 const REPAIR_SCHEMA = `{"changes": [
@@ -931,29 +947,31 @@ async function checkAndRepair(itinerary: Record<string, any>, req: PlanningReque
   let issues: PlanIssue[] = check();
   opts.recorder?.validation({ check: 'plan', issues });
 
-  if (issues.length > 0 && !RECOVERY_DISABLED) {
-    const searched = groundingList(ctx.allPois());
+  // Up to MAX_REPAIR_ROUNDS: a first repair can bring in a new problem (seen live: the closed Palace
+  // Museum on a Monday was swapped for the National Museum, also closed on Mondays).
+  for (let round = 1; round <= MAX_REPAIR_ROUNDS && issues.length > 0 && !RECOVERY_DISABLED; round++) {
     const ask = [
       'Fix these problems in the itinerary below with the smallest changes:',
       ...issues.map(i => `- ${i.detail}`),
       '',
-      'Places returned by search_places this run (name | type | lat,lng | rating) — use only these for "replace" and "add":',
-      searched || '(none)',
+      ...(req.startDate ? [`Dates: ${(itinerary.days ?? []).map((d: any) => `day ${d.dayNumber} = ${weekdayOf(dayDate(req.startDate, d.dayNumber))} ${dayDate(req.startDate, d.dayNumber)}`).join(', ')}.`, ''] : []),
+      'Places returned by search_places this run (name | type | lat,lng | rating | opening hours) — use only these for "replace" and "add", and pick ones open on that day:',
+      repairCandidates(ctx.allPois()) || '(none)',
       '',
       'Itinerary:',
       JSON.stringify({ days: (itinerary.days ?? []).map((d: any) => ({ dayNumber: d.dayNumber, slots: (d.slots ?? []).map((s: any) => ({ period: s.period, places: (s.places ?? []).map((p: any) => ({ name: p.name, type: p.type, estimatedCost: p.estimatedCost, duration: p.duration })) })) })) }),
       '',
       `Reply with ONLY ${REPAIR_SCHEMA}`,
     ].join('\n');
-    const label = '(plan check: repair)';
+    const label = `(plan check: repair ${round})`;
     let applied = 0;
     try {
       const r = await complete(
         opts,
         { model: opts.model ?? 'deepseek-chat', messages: [{ role: 'system', content: 'You fix travel itineraries. Reply with JSON only.' }, { role: 'user', content: ask }], response_format: { type: 'json_object' }, temperature: 0.2, max_tokens: 2048 },
-        { step: CHECK_STEP + 1, label, segment: 'repair' },
+        { step: CHECK_STEP + round, label, segment: 'repair' },
       );
-      opts.stepTrace?.push({ step: CHECK_STEP + 1, timestamp: new Date().toISOString(), reasoning: label, toolCalls: [], isFinal: false, segment: 'repair' });
+      opts.stepTrace?.push({ step: CHECK_STEP + round, timestamp: new Date().toISOString(), reasoning: label, toolCalls: [], isFinal: false, segment: 'repair' });
       const patch = parseJsonObject(r.choices[0]?.message?.content || '');
       applied = applyRepair(itinerary, patch?.changes, ctx.allPois());
     } catch (err) {
@@ -970,7 +988,7 @@ async function checkAndRepair(itinerary: Record<string, any>, req: PlanningReque
       }
     }
     issues = check();
-    opts.recorder?.validation({ check: 'plan_after_repair', changesApplied: applied, unverifiedRemoved: removed, issues });
+    opts.recorder?.validation({ check: 'plan_after_repair', round, changesApplied: applied, unverifiedRemoved: removed, issues });
   }
   const timed = repackTimes(itinerary as any) as any;
   annotateHours(timed, ctx.allPois(), req.startDate);

@@ -207,7 +207,7 @@
     "viewDetails": "查看详情",
     "openInAmap": "在高德地图打开",
     "openInGoogleMaps": "在 Google 地图打开",
-    "hours": "营业时间：{hours}",
+    "hours": "{hours} 小时",
     "free": "免费",
     "types": {
       "attraction": "景点",
@@ -231,7 +231,8 @@
     "hoursOutside": "可能不在营业时间",
     "reservation": "需预约",
     "fromScreenshot": "来自你的截图",
-    "fromLink": "来自你的链接"
+    "fromLink": "来自你的链接",
+    "openingHours": "营业时间：{hours}"
   },
   "search": {
     "title": "添加地点",

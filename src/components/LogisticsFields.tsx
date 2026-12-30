@@ -92,7 +92,7 @@ export default function LogisticsFields({ destination, startDate, endDate, value
         {(status === 'booked' || status === 'no_flight') && (
           <div className="mt-2.5 flex flex-col gap-2">
             {(['arrival', 'departure'] as const).map(which => (
-              <div key={which} className="grid grid-cols-[auto_6.5rem_1fr] items-center gap-2">
+              <div key={which} className="grid grid-cols-[auto_8.5rem_1fr] items-center gap-2">
                 <span className="text-[13px] w-14">{t(`logistics.${which}`)}</span>
                 <input
                   type="time"

@@ -13,6 +13,8 @@
  *   overpacked     more than MAX_STOPS_PER_DAY stops in a day
  *   long_travel    over MAX_TRAVEL_MINUTES between two consecutive stops (estimate)
  *   over_budget    a day's per-person cost above the cap + 10 %
+ *   repeated       the same place or chain again (branch in brackets ignored),
+ *                  e.g. "方砖厂69号炸酱面" on all three days (seen in a real run)
  */
 import type { DayWindow, Itinerary, Place } from '../src/types';
 import { checkHours } from '../src/lib/openingHours';
@@ -25,7 +27,16 @@ export const MAX_TRAVEL_MINUTES = 60;
 export const FAR_FROM_HOTEL_M = 2_500;
 export const BUDGET_TOLERANCE = 0.1;
 
-export type PlanIssueKind = 'unverified' | 'closed' | 'outside_hours' | 'day_window' | 'far_from_hotel' | 'overpacked' | 'long_travel' | 'over_budget';
+export type PlanIssueKind = 'unverified' | 'closed' | 'outside_hours' | 'day_window' | 'far_from_hotel' | 'overpacked' | 'long_travel' | 'over_budget' | 'repeated';
+
+/** "方砖厂69号炸酱面(南锣鼓巷店)" and "方砖厂69号炸酱面（前门店）" are the same place for this rule. */
+export function baseName(name: string): string {
+  return name
+    .replace(/[(（][^)）]*[)）]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
 
 export interface PlanIssue {
   kind: PlanIssueKind;
@@ -62,6 +73,7 @@ const placesOf = (day: Itinerary['days'][number]) => (day.slots ?? []).flatMap(s
 
 export function checkPlan(it: Itinerary, input: PlanCheckInput): PlanIssue[] {
   const issues: PlanIssue[] = [];
+  const firstSeen = new Map<string, number>(); // base name → day it first appears
   for (const day of it.days ?? []) {
     const n = day.dayNumber;
     const places = placesOf(day);
@@ -82,6 +94,13 @@ export function checkPlan(it: Itinerary, input: PlanCheckInput): PlanIssue[] {
     let total = 0;
     places.forEach((p, i) => {
       total += Number(p.estimatedCost) || 0;
+      const base = baseName(p.name);
+      // The hotel may come back (luggage, check-out); everything else appears once per trip.
+      if (base && p.type !== 'hotel') {
+        const seenOn = firstSeen.get(base);
+        if (seenOn !== undefined) issues.push({ kind: 'repeated', day: n, place: p.name, detail: `Day ${n}, "${p.name}" repeats a place already planned on day ${seenOn}; replace it with a different one from the searched list.` });
+        else firstSeen.set(base, n);
+      }
       const poi = poiFor(p, input.pois);
       if (!poi && !p.unverified) {
         issues.push({ kind: 'unverified', day: n, place: p.name, detail: `Day ${n}, "${p.name}": no search returned this place; replace it with one from the searched list.` });
