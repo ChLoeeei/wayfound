@@ -107,8 +107,12 @@ export class ToolContext implements PipelineContext {
     this.config = config;
   }
 
+  /** When set, every POI remembered (new or updated) is also pushed here (the event log records it per call). */
+  rememberLog: Poi[] | null = null;
+
   rememberPois(pois: Poi[]) {
     for (const p of pois) this.poiCache.set(p.id, p);
+    this.rememberLog?.push(...pois);
   }
 
   getPoi(id: string): Poi | undefined {

@@ -11,7 +11,8 @@
 import fs from 'fs';
 import path from 'path';
 import { allCases, isHardCase } from './cases';
-import type { MetricKey, RunMetrics } from './aggregate';
+import type { RunMetrics } from './aggregate';
+import type { MetricKey } from './paired';
 import { fmtPaired, pairedComparison } from './paired';
 
 const args = process.argv.slice(2);
@@ -47,6 +48,9 @@ const rows: Array<[string, MetricKey, { percent?: boolean; digits?: number }]> =
   ['Constraint satisfaction', 'constraint', { digits: 3 }],
   ['LLM-judge (0-5)', 'judge', { digits: 2 }],
   ['Avg steps', 'steps', { digits: 2 }],
+  ['Hit step cap (share)', 'forcedFinal', { percent: true }],
+  ['Agent prompt tokens', 'promptTokens', { digits: 0 }],
+  ['Duration (ms)', 'durationMs', { digits: 0 }],
 ];
 
 console.log(`\nPaired comparison, B − A, per case (mean over repeats), 95% t-interval over cases`);

@@ -27,6 +27,29 @@ import { RunCancelledError, cancelOnAbort, type RunConfig, type RunRecorder, typ
 const RECOVERY_DISABLED = process.env.DISABLE_ERROR_RECOVERY === 'true';
 
 /**
+ * Step dashboard (plan Sprint 2.5, the minimal version of item 4): the
+ * prompt asks for independent searches in one step, each later step tells
+ * the model how many steps are left, and the last step has no tools so the
+ * model must answer itself instead of being cut off at the cap.
+ * AGENT_STEP_DASHBOARD=off restores the previous loop (baseline for the
+ * paired comparison).
+ */
+export function stepDashboardOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.AGENT_STEP_DASHBOARD !== 'off';
+}
+
+/** The note sent before step `step` (0-based, step ≥ 1) of `maxSteps`. */
+export function stepNote(step: number, maxSteps: number, segmented: boolean): string {
+  const left = maxSteps - step;
+  if (left <= 1) {
+    return segmented
+      ? `Step ${step + 1} of ${maxSteps}, the last one: tools are off. Reply now with ONLY the trip outline JSON.`
+      : `Step ${step + 1} of ${maxSteps}, the last one: tools are off. Reply now with ONLY the final itinerary JSON.`;
+  }
+  return `Step ${step + 1} of ${maxSteps}: ${left} steps left including this one; the last step has no tools. Send every search you still need in this step, together.`;
+}
+
+/**
  * Output cap for every completion. DeepSeek's default (4k tokens) truncated
  * long itineraries mid-string ("Unterminated string in JSON") — a 10-day
  * trip failed in all 6 baseline runs. 8k is deepseek-chat's maximum.
@@ -136,7 +159,7 @@ const LANGUAGE_LINE: Record<'en' | 'zh', string> = {
  * whenever those get edited; only the recovery-gated lines are meant to
  * stay stable across that toggle.
  */
-export function buildSystemPrompt(recoveryDisabled: boolean): string {
+export function buildSystemPrompt(recoveryDisabled: boolean, dashboard = stepDashboardOn()): string {
   const workflowSteps = [
     "Use `search_places` to discover real candidate POIs that match the user's vibes — it works for ANY destination, automatically routing to the right map provider (mainland China vs. international) behind the scenes. Pass the destination city via `region`, not appended to `keywords`. Use Chinese names for mainland-China destinations, local/English names elsewhere.",
     'Optionally call `get_destination_context` once per destination for a short real travel-guide extract — use it to ground `aiNote`/summary text in actual context, not to find POI coordinates (use `search_places` for that). Skip it if it returns nothing; that just means fall back to general knowledge for that destination.',
@@ -148,6 +171,11 @@ export function buildSystemPrompt(recoveryDisabled: boolean): string {
     'Use `calculate_distance` between adjacent stops (only when both POIs came from search_places) to keep the daily route compact.',
     'Use `get_poi_details` only when you need rating or address detail not returned by search.',
     'After tool calls, emit the FINAL itinerary JSON in your last message.',
+    ...(dashboard
+      ? [
+          'You have a limited number of steps. Searches that do not depend on each other go out together in the same step (several tool calls in one message), e.g. all landmark searches at once, then all restaurant searches. Each step after the first starts with how many steps are left; the last step has no tools, so answer by then.',
+        ]
+      : []),
   ];
 
   const constraints = [
@@ -340,7 +368,7 @@ export async function execTool(
   if (opts.signal?.aborted) throw new RunCancelledError();
   const logId = opts.recorder?.toolCall(call.id, call.name, call.args, meta, call.rawArguments) ?? call.id;
   const started = Date.now();
-  const poisBefore = ctx.allPois().length;
+  ctx.rememberLog = [];
   ctx.lastToolMeta = null;
   let result: unknown;
   try {
@@ -359,10 +387,11 @@ export async function execTool(
         summary: summarise(call.name, call.args, result),
         durationMs: Date.now() - started,
         meta: ctx.lastToolMeta,
-        // The POIs this call added to the run's context, exactly as the provider gave them (replay restores them).
-        pois: ctx.allPois().slice(poisBefore),
+        // Every POI this call stored in the run's context, new or updated, exactly as the provider gave it (replay restores them).
+        pois: ctx.rememberLog ?? [],
       })
     : true;
+  ctx.rememberLog = null;
   if (!accepted || opts.signal?.aborted) throw new RunCancelledError();
   return result;
 }
@@ -396,6 +425,7 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
     config: ctx.config,
     runBudget: opts.runBudget ?? null,
     recoveryDisabled: RECOVERY_DISABLED,
+    stepDashboard: stepDashboardOn(),
     lessonIds: lessonBlock ? [...opts.lessons!.ids] : [],
   });
   if (lessonBlock) {
@@ -410,23 +440,29 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
     });
   }
 
+  const dashboard = stepDashboardOn();
   for (let step = 0; step < maxSteps; step++) {
+    const lastStep = dashboard && step === maxSteps - 1;
+    if (dashboard && step > 0) messages.push({ role: 'user', content: stepNote(step, maxSteps, segmented) });
     if (maxPromptTokens > 0 && promptTokensSpent >= maxPromptTokens) {
       opts.recorder?.validation({ check: 'run_budget', limit: 'prompt_tokens', spent: promptTokensSpent, cap: maxPromptTokens, action: 'final answer now' });
       break;
     }
     const response = await complete(
       opts,
-      {
-        model,
-        messages,
-        tools: toolDefinitions,
-        tool_choice: 'auto',
-        temperature,
-        max_tokens: MAX_OUTPUT_TOKENS,
-      },
+      lastStep
+        ? { model, messages, temperature, max_tokens: MAX_OUTPUT_TOKENS }
+        : {
+            model,
+            messages,
+            tools: toolDefinitions,
+            tool_choice: 'auto',
+            temperature,
+            max_tokens: MAX_OUTPUT_TOKENS,
+          },
       { step },
     );
+    if (lastStep) opts.recorder?.validation({ check: 'step_cap', mode: 'last_step_without_tools', step });
     promptTokensSpent += response.usage?.prompt_tokens ?? 0;
 
     const msg = response.choices[0]?.message;
@@ -513,6 +549,7 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
   }
 
   // Hit the step cap.
+  opts.recorder?.validation({ check: 'step_cap', mode: 'forced_after_loop', step: maxSteps });
   if (RECOVERY_DISABLED) {
     // Recovery layer 3 off: no forced-final-answer fallback.
     throw new Error(

@@ -11,7 +11,10 @@
  * Failed runs are included with their worst-case metrics (same as the
  * aggregate), so a setup that fails more is penalized, not flattered.
  */
-import type { MetricKey, RunMetrics } from './aggregate';
+import type { MetricKey as SummaryMetricKey, RunMetrics } from './aggregate';
+
+/** Summary metrics plus per-run extras that only the paired comparison uses. */
+export type MetricKey = SummaryMetricKey | 'forcedFinal';
 
 /** Two-sided 95% Student-t critical values, df 1..30. */
 const T975 = [
@@ -58,7 +61,7 @@ export interface PairedResult {
 }
 
 /** Metrics where a lower value is better. */
-export const LOWER_IS_BETTER: ReadonlySet<MetricKey> = new Set(['hallucinationRate', 'steps', 'promptTokens', 'completionTokens', 'geoapifyRequests', 'durationMs', 'cachedPromptTokens', 'judgePromptTokens', 'judgeCompletionTokens']);
+export const LOWER_IS_BETTER: ReadonlySet<MetricKey> = new Set(['hallucinationRate', 'steps', 'forcedFinal', 'promptTokens', 'completionTokens', 'geoapifyRequests', 'durationMs', 'cachedPromptTokens', 'judgePromptTokens', 'judgeCompletionTokens']);
 
 function caseMeans(runs: RunMetrics[], metric: MetricKey) {
   const by = new Map<string, { region: RunMetrics['region']; vals: number[] }>();

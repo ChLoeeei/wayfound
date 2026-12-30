@@ -55,9 +55,11 @@ export async function replayGeneration(events: AgentEvent[]): Promise<ReplayRepo
   const outcomes = new Map(sorted.filter(e => e.toolCallId && (e.type === 'tool_result' || e.type === 'tool_cancelled')).map(e => [e.toolCallId!, e]));
   const final = sorted.find(e => e.type === 'final_output')?.payload;
 
+  // Runs logged before the step dashboard existed ran without it.
+  const dashboard = input.stepDashboard === true;
   // Lessons are part of the logged system prompt: whatever follows the base prompt.
   const system = String((requests[0]?.body.messages?.[0] as any)?.content ?? '');
-  const base = buildSystemPrompt(!!input.recoveryDisabled);
+  const base = buildSystemPrompt(!!input.recoveryDisabled, dashboard);
   const lessonIds: string[] = Array.isArray(input.lessonIds) ? input.lessonIds : [];
   const lessons = system.startsWith(base) && system.length > base.length ? { block: system.slice(base.length).replace(/^\n\n/, ''), ids: lessonIds } : undefined;
 
@@ -135,6 +137,8 @@ export async function replayGeneration(events: AgentEvent[]): Promise<ReplayRepo
   };
 
   let itinerary: unknown;
+  const savedDashboard = process.env.AGENT_STEP_DASHBOARD;
+  process.env.AGENT_STEP_DASHBOARD = dashboard ? 'on' : 'off';
   try {
     itinerary = await generateItinerary(input.request as PlanningRequest, {
       client,
@@ -148,6 +152,9 @@ export async function replayGeneration(events: AgentEvent[]): Promise<ReplayRepo
     });
   } catch (err: any) {
     difference ??= `replay stopped: ${err?.message ?? err}`;
+  } finally {
+    if (savedDashboard === undefined) delete process.env.AGENT_STEP_DASHBOARD;
+    else process.env.AGENT_STEP_DASHBOARD = savedDashboard;
   }
   if (!difference && m < requests.length) difference = `the logged run made ${requests.length} model calls, the replay ${m}`;
   if (!difference && t < calls.length) difference = `the logged run made ${calls.length} tool calls, the replay ${t}`;

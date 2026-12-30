@@ -34,7 +34,9 @@
     "eval:smoke": "tsx tests/eval/smoke.ts",
     "check:event-log": "tsx tests/eval/check-event-log.ts",
     "check:budget": "tsx tests/eval/check-budget.ts",
-    "replay:run": "tsx tests/eval/replay-run.ts"
+    "replay:run": "tsx tests/eval/replay-run.ts",
+    "eval:stepdash:off": "AGENT_STEP_DASHBOARD=off EVAL_SETUP=stepdash-off EVAL_SPLIT=test EVAL_REPEATS=1 EVAL_SKIP_JUDGE=1 TOOL_CACHE_DIR=tests/eval/.tool-cache tsx tests/eval/run-eval.ts",
+    "eval:stepdash:on": "AGENT_STEP_DASHBOARD=on EVAL_SETUP=stepdash-on EVAL_SPLIT=test EVAL_REPEATS=1 EVAL_SKIP_JUDGE=1 TOOL_CACHE_DIR=tests/eval/.tool-cache tsx tests/eval/run-eval.ts"
   },
   "dependencies": {
     "@amap/amap-jsapi-loader": "^1.0.1",

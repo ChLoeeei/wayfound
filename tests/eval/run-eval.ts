@@ -622,6 +622,8 @@ function buildMeta(stamp: string) {
     gitCommit,
     gitDirty,
     flags: {
+      // Sprint 2.5 step dashboard (server/agent.ts stepDashboardOn); part of the checkpoint key, so on/off never share runs.
+      AGENT_STEP_DASHBOARD: process.env.AGENT_STEP_DASHBOARD !== 'off',
       DISABLE_GEOAPIFY_SIMPLIFIED_RETRY: process.env.DISABLE_GEOAPIFY_SIMPLIFIED_RETRY === 'true',
       DISABLE_ERROR_RECOVERY: process.env.DISABLE_ERROR_RECOVERY === 'true',
       TOOL_CACHE: !!toolCacheDir(),

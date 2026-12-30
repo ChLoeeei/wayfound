@@ -23,7 +23,8 @@ vi.mock('../../server/tools', async importOriginal => {
   };
 });
 
-import { generateItinerary, type AgentStepRecord, type ToolCallRecord } from '../../server/agent';
+import { generateItinerary, stepNote, type AgentStepRecord, type ToolCallRecord } from '../../server/agent';
+import { trajectoryFromEvents } from '../eval/trajectory';
 import {
   JsonlSink,
   MemorySink,
@@ -192,6 +193,22 @@ describe('replay from the event log (item 21)', () => {
     expect(report).toEqual({ ok: true, modelCalls: { recorded: 4, replayed: 4 }, toolCalls: { recorded: 2, replayed: 2 }, finalMatches: true });
   });
 
+  it('a POI updated by a later call (new rating) replays with the update', async () => {
+    searchResults['lake'] = [{ ...poi('Lake'), rating: 4.5 } as any];
+    searchResults['lake again'] = [{ ...poi('Lake'), rating: 4.6 } as any]; // same id, new rating
+    const segment = (from: number, to: number) => JSON.stringify({ days: Array.from({ length: to - from + 1 }, (_, i) => day(from + i, 'Lake')) });
+    const r = await run(6, [
+      { tool_calls: [{ name: 'search_places', args: { keywords: 'lake' } }] },
+      { tool_calls: [{ name: 'search_places', args: { keywords: 'lake again' } }] },
+      outline(6),
+      segment(1, 3),
+      segment(4, 6),
+    ]);
+    expect(r.error).toBeUndefined();
+    expect(r.requests[3].messages.at(-1).content).toContain('★4.6');
+    expect(await replayGeneration(r.stored.events)).toMatchObject({ ok: true, finalMatches: true });
+  });
+
   it('reports the first difference when the log and the code disagree', async () => {
     const r = await run(2, [{ tool_calls: [{ name: 'search_places', args: { keywords: 'a' } }] }, itinerary(2)]);
     const tampered = r.stored.events.map(e =>
@@ -200,6 +217,49 @@ describe('replay from the event log (item 21)', () => {
     const report = await replayGeneration(tampered);
     expect(report.ok).toBe(false);
     expect(report.difference).toMatch(/tool call 1: replay search_places\(\{"keywords":"a"\}\) vs logged search_places\(\{"keywords":"zzz"\}\)/);
+  });
+});
+
+describe('step dashboard (Sprint 2.5)', () => {
+  const searching = (n: number) => Array.from({ length: n }, (_, i) => ({ tool_calls: [{ name: 'search_places', args: { keywords: `k${i}` } }] }));
+
+  it('tells the model the steps left, turns tools off on the last step, and the model answers there itself', async () => {
+    const r = await run(2, [...searching(7), itinerary(2)]);
+    expect(r.error).toBeUndefined();
+    expect(r.requests).toHaveLength(8); // no extra forced completion after the loop
+    expect(r.requests[0].messages.at(-1).role).toBe('user'); // step 1: no note, just the trip
+    expect(r.requests[0].messages[0].content).toMatch(/go out together in the same step/);
+    expect(r.requests[1].messages.at(-1)).toEqual({ role: 'user', content: stepNote(1, 8, false) });
+    expect(r.requests[1].messages.at(-1).content).toMatch(/^Step 2 of 8: 7 steps left/);
+    expect(r.requests[7].tools).toBeUndefined();
+    expect(r.requests[7].messages.at(-1).content).toMatch(/the last one: tools are off/);
+    expect(r.stepTrace.at(-1)).toMatchObject({ step: 7, isFinal: true });
+    expect(trajectoryFromEvents(r.stored.events)).toMatchObject({ forcedFinal: true, steps: 8 });
+    expect(noTime(stepsFromEvents(r.stored.events))).toEqual(noTime(r.stepTrace));
+    expect(await replayGeneration(r.stored.events)).toMatchObject({ ok: true });
+  });
+
+  it('a run that answers early is not counted as hitting the cap', async () => {
+    const r = await run(2, [...searching(2), itinerary(2)]);
+    expect(trajectoryFromEvents(r.stored.events)).toMatchObject({ forcedFinal: false, steps: 3 });
+  });
+
+  it('segmented trips get the outline request on the last step', () => {
+    expect(stepNote(7, 8, true)).toMatch(/ONLY the trip outline JSON/);
+  });
+
+  it('AGENT_STEP_DASHBOARD=off is the previous loop: no notes, no prompt line, forced answer after 8 tool steps', async () => {
+    vi.stubEnv('AGENT_STEP_DASHBOARD', 'off');
+    try {
+      const r = await run(2, [...searching(8), itinerary(2)]);
+      expect(r.requests).toHaveLength(9);
+      expect(r.requests[0].messages[0].content).not.toMatch(/same step/);
+      expect(r.requests.slice(0, 8).every(q => q.tools && q.messages.every((m: any) => !/^Step \d+ of/.test(String(m.content ?? ''))))).toBe(true);
+      expect(trajectoryFromEvents(r.stored.events)).toMatchObject({ forcedFinal: true, steps: 8 });
+      expect(await replayGeneration(r.stored.events)).toMatchObject({ ok: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

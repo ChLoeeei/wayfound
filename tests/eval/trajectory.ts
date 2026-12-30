@@ -33,8 +33,15 @@ export interface TrajectoryMetrics {
   truncatedReplies: number;
   /** The non-JSON repair retry ran. */
   repairRetry: boolean;
-  /** The final answer was forced (step cap or token budget). */
+  /**
+   * The tool loop did not end on its own: it reached the step cap (answer
+   * forced after the loop, or — with the step dashboard — given on the last,
+   * tool-less step) or the token budget. Older logs without the step_cap
+   * marker count when every main-loop step called tools.
+   */
   forcedFinal: boolean;
+  /** Main-loop model steps (not segment writing, not repair retries). */
+  steps: number;
   /** Tool calls per model step that called tools. */
   toolsPerStep: number;
   promptTokens: number;
@@ -109,6 +116,16 @@ export function trajectoryFromEvents(events: AgentEvent[]): TrajectoryMetrics {
   const promptTokens = responses.reduce((n, e) => n + (e.promptTokens ?? 0), 0);
   const cachedPromptTokens = responses.reduce((n, e) => n + (e.cachedPromptTokens ?? 0), 0);
   const tokenStops = ev.filter(e => e.type === 'validation' && e.payload.check === 'run_budget').length;
+  const loopSteps = responses.filter(e => !e.payload.meta?.segment && !e.payload.meta?.hidden && !/forced final answer/.test(String(e.payload.meta?.label ?? '')));
+  const maxSteps = Number(ev.find(e => e.type === 'user_input')?.payload.maxSteps ?? 8);
+  const callsIn = (e: AgentEvent) => {
+    const m = e.payload.messageJson ? JSON.parse(e.payload.messageJson) : e.payload.message;
+    return m?.tool_calls?.length ?? 0;
+  };
+  const stepCap =
+    ev.some(e => e.type === 'validation' && e.payload.check === 'step_cap') ||
+    responses.some(e => /forced final answer/.test(String(e.payload.meta?.label ?? ''))) ||
+    (loopSteps.length >= maxSteps && loopSteps.slice(0, maxSteps).every(e => callsIn(e) > 0));
   const steps = [...perStep.values()];
   const times = ev.map(e => Date.parse(e.at)).filter(Number.isFinite);
 
@@ -125,7 +142,8 @@ export function trajectoryFromEvents(events: AgentEvent[]): TrajectoryMetrics {
     budgetStops: tokenStops + (budgetRefusals > 0 ? 1 : 0),
     truncatedReplies: responses.filter(e => e.payload.finishReason === 'length').length,
     repairRetry: responses.some(e => e.payload.meta?.hidden),
-    forcedFinal: responses.some(e => /forced final answer/.test(String(e.payload.meta?.label ?? ''))),
+    forcedFinal: stepCap || tokenStops > 0,
+    steps: loopSteps.length,
     toolsPerStep: steps.length ? steps.reduce((a, b) => a + b, 0) / steps.length : 0,
     promptTokens,
     cachedPromptTokens,
@@ -149,6 +167,7 @@ const NUMERIC: Array<keyof TrajectoryMetrics> = [
   'compressedResults',
   'injectionRemoved',
   'budgetStops',
+  'steps',
   'truncatedReplies',
   'toolsPerStep',
   'promptTokens',

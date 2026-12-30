@@ -27,6 +27,8 @@ export interface RunMetrics {
   judgeCompletionTokens: number;
   geoapifyRequests: number;
   durationMs: number;
+  /** 1 when the tool loop hit the step cap or the token budget (trajectory.ts); absent on runs saved before it. */
+  forcedFinal?: number;
 }
 
 export interface Spread {
@@ -129,6 +131,7 @@ export interface CaseResultLike {
   judge?: { weighted_total: number };
   reward: { value: number; includesJudge: boolean };
   steps: number;
+  trajectory?: { forcedFinal: boolean };
   usage: { promptTokens: number; cachedPromptTokens?: number; completionTokens: number };
   judgeUsage: { promptTokens: number; cachedPromptTokens?: number; completionTokens: number };
   geoapifyRequests?: number;
@@ -156,6 +159,7 @@ export function toRunMetrics(r: CaseResultLike): RunMetrics {
     judgeCompletionTokens: r.judgeUsage.completionTokens,
     geoapifyRequests: r.geoapifyRequests ?? 0,
     durationMs: r.durationMs,
+    ...(r.trajectory ? { forcedFinal: r.trajectory.forcedFinal ? 1 : 0 } : {}),
   };
 }
 
