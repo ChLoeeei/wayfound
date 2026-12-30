@@ -337,6 +337,51 @@
 | 北京 4 天 | amap | 高德 40、Wikivoyage 1 | 是 | 7 | 否 | 1.00 | 1.00 | 0% | 143,727 | 37 s | 98 | 7/7、41/41，一致 |
 | 东京 6 天 | free | Geoapify 32、路线 8、Wikivoyage 1 | 是 | 7 | 否 | 1.00 | 1.00 | 0% | 142,268 | 54 s | 102 | 9/9、41/41，一致 |
 
+## Sprint 3：接入 Google（第 41 条，12 月 30 日你确认后做）
+
+### 完成内容
+
+| 项 | 做法 |
+| --- | --- |
+| 搜索、详情、路线 | Places API (New) Text Search、Place Details，Routes API computeRoutes（`server/maps/google.ts`） |
+| 只请求需要的字段 | 名称、地址、坐标、类型属于 **Pro** 档（每月免费 5,000 次）；评分属于 Enterprise 档（每月 1,000 次），所以不请求。路线只要距离和时长，属于 **Essentials** 档（每月 1 万次） |
+| 计数和切换 | 每次调用按“google + 计费项 + 月份”记在 `usage_counters` 里；任何一项用到免费额度的 90%，新行程就改用免费服务；Google 返回额度错误时，到下个月之前都不再选 Google |
+| 谁用 Google | 中国大陆以外的新行程，在线上和本地演示配置里使用；评测配置不用（Google 结果不能录制）；`GOOGLE_MAPS=off` 可整体关掉 |
+| 行程中途 | 一份 Google 行程之后的修改仍用 Google，不中途换服务商 |
+| 底图 | Google 行程用 Google 地图（`GoogleMapPane`）；没有浏览器 key 时不显示地图，不把 Google 的地点放到别家地图上 |
+| 地图说明 | 从地图上移到地图下方那一行，写当前用的是哪家：高德地图 / OpenStreetMap / Google 地图（Google 标识在地图左下角，不能被遮住） |
+| 不存储 Google 内容 | 工具缓存不录 Google；事件日志里 Google 行程的地图结果、发回模型的工具消息、模型自己写的正文和最终行程，都只存地点 id 和哈希；模型发出的搜索关键词照常保留。这类运行不能重放 |
+
+### 实测（12 月 30 日，本地演示配置）
+
+| 检查 | 结果 |
+| --- | --- |
+| 服务器 key | 搜索“Senso-ji Tokyo”和一条路线都返回 200 |
+| 生成东京 2 天（第 1 次） | 42 秒；服务商 google；13 个地点全部带 Google 地点 id；编造 0；工具结果来源：Google 34、Wikivoyage 1 |
+| Google 用量计数 | Supabase 里记了 text_search_pro 16 次、compute_routes_essentials 8 次（2026-12） |
+| 浏览器里的 Google 地图 | 正常显示：编号标记、当天路线、Google 标识可见；地图下方写“Map: Google Maps”。截图检查过 |
+| 生成东京 2 天（第 2 次，加了模型正文的处理后） | 38 秒；16 个地点中 15 个带 Google id，1 个没对上搜索结果；存下的日志里坐标 0/16；能搜到的 3 个地名都来自模型自己的搜索关键词 |
+| 重放 Google 行程 | 返回“不能重放”，符合设计 |
+
+### 中间的失败和改法
+
+**1. 只看国家代码会把港澳分到高德**（见上一节，已在分线规则里处理）
+
+**2. 第 1 次实测，日志里还能搜到 Google 的地名**
+- 原因：工具结果和工具消息已经只存 id，但模型最后交出的行程文字是从 Google 结果里抄的名称和坐标，原样存在了模型回复里。
+- 改法：Google 行程里，模型回复的正文也只存长度和哈希，它发出的工具调用保留。第 2 次实测确认坐标 0/16，剩下的地名只出现在模型自己的搜索关键词里。
+
+### 还没解决、需要你定的
+
+1. **保存和分享的行程**：“我的行程”和分享链接会把整份行程（Google 的地名和坐标）存进 Supabase 的 `itineraries` 表。按 Google 条款，地点内容除了 id 都不能长期存。可选做法：Google 行程只存地点 id，打开时再向 Google 取一次；或者 Google 行程不允许分享和保存。建议和 Sprint 4 的分享权限修复一起做。
+2. **底图加载没计数**：Maps JavaScript API 按地图加载次数收费（每月免费 1 万次），这在浏览器里发生，服务器计不到。只能靠 Google Cloud 后台给 Maps JavaScript API 设每日上限（Sprint 0 那一项）。
+3. `google.maps.Marker` 已被 Google 标为不推荐，但没有停用计划；换成新的 AdvancedMarker 需要先在 Google Cloud 建一个 Map ID。
+4. 评测不走 Google，所以 Google 和免费服务的行程质量还没有对比数据。要对比只能真实调用，而且结果不能录制。
+
+### 测试
+
+单元测试 62 个文件、560 个测试全部通过；新增 `tests/unit/google-maps.test.ts`（字段档位、90% 截止、额度错误、不进缓存、新行程怎么选、日志里不存 Google 内容），`map-pane` 补了 Google 行程的用例。
+
 ### 状态
 
-前三项完成并验证。剩下：接入 Google（等你确认）；第 43 条模型适配和 Gemini 对比。
+第 41 条完成。Sprint 3 还剩第 43 条：模型适配和 Gemini 对比。

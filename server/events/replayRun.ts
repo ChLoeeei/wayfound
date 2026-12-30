@@ -49,6 +49,15 @@ export async function replayGeneration(events: AgentEvent[]): Promise<ReplayRepo
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
   const input = sorted.find(e => e.type === 'user_input')?.payload;
   if (!input?.request) throw new Error('no user_input event with the request: not a generation run');
+  if (input.mapProvider === 'google') {
+    return {
+      ok: false,
+      modelCalls: { recorded: sorted.filter(e => e.type === 'model_request').length, replayed: 0 },
+      toolCalls: { recorded: sorted.filter(e => e.type === 'tool_call').length, replayed: 0 },
+      difference: 'Google trips are logged without Google content (map provider terms), so they cannot be replayed',
+      finalMatches: null,
+    };
+  }
   const requests = requestsFromEvents(sorted);
   const responses = sorted.filter(e => e.type === 'model_response');
   const calls = sorted.filter(e => e.type === 'tool_call');

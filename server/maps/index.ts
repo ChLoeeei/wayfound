@@ -8,7 +8,8 @@
  *   amap  mainland China (Amap / 高德)
  *   free  everywhere else, incl. Hong Kong, Macau and Taiwan: the existing
  *         Geoapify → Overpass → ORS → Mapbox chain (server/tools/mapbox.ts)
- *   google  reserved; not connected yet (a separate, confirmed step)
+ *   google  outside mainland China when Google is enabled and has free-tier
+ *         room (chooseTripProvider; server/maps/google.ts)
  *
  * The decision (decideMapProvider) looks up the destination's country with
  * Geoapify. Geoapify reports Hong Kong and Macau as country "cn", so a "cn"
@@ -21,6 +22,7 @@ import * as free from '../tools/mapbox';
 import { cachedToolCall } from '../tools/cache';
 import { isLikelyMainlandChina, type DistanceResult, type Poi, type PoiSearchResult } from '../tools/provider';
 import { assertAllowedHost } from '../tools/http';
+import * as google from './google';
 
 export type MapProviderId = 'amap' | 'google' | 'free';
 export const MAP_PROVIDERS: MapProviderId[] = ['amap', 'google', 'free'];
@@ -59,10 +61,43 @@ export const freeAdapter: MapAdapter = {
   calculateDistance: (o, d) => free.calculateDistance(o, d),
 };
 
+export const googleAdapter: MapAdapter = {
+  id: 'google',
+  // In NO_STORE_SOURCES: never cached, never memoized (Google terms).
+  cacheLabel: 'google',
+  searchPlaces: (k, r, l) => google.searchPlaces(k, r, l),
+  getPoiDetails: id => google.getPoiDetails(id),
+  calculateDistance: (o, d) => google.calculateDistance(o, d),
+};
+
 export function getMapAdapter(id: MapProviderId): MapAdapter {
   if (id === 'amap') return amapAdapter;
   if (id === 'free') return freeAdapter;
-  throw new Error('The Google map provider is not connected yet.');
+  return googleAdapter;
+}
+
+/** How much of each Google billing item is used this month (the server reads its budget table). */
+export type GoogleUsagePeek = (sku: google.GoogleSku) => Promise<number>;
+
+/**
+ * The provider for a new trip: amap in mainland China; elsewhere Google when
+ * it is allowed in this configuration, available (keys set, not switched off,
+ * no quota error) and every billing item it uses is under its cap; else free.
+ * A trip keeps its provider afterwards; this is only for new trips.
+ */
+export async function chooseTripProvider(
+  destination: string,
+  opts: { googleAllowed: boolean; peek?: GoogleUsagePeek; lookup?: (d: string) => Promise<CountryLookup | null> },
+): Promise<MapProviderDecision> {
+  const d = await decideMapProvider(destination, opts.lookup);
+  if (d.provider !== 'free' || !opts.googleAllowed || !google.googleAvailable() || !process.env.GOOGLE_MAPS_BROWSER_KEY?.trim()) return d;
+  if (opts.peek) {
+    for (const sku of Object.keys(google.GOOGLE_SKUS) as google.GoogleSku[]) {
+      const used = await opts.peek(sku);
+      if (used >= google.capFor(sku)) return { ...d, reason: `${d.reason}; Google ${sku} at ${used}/${google.capFor(sku)} this month, using free` };
+    }
+  }
+  return { ...d, provider: 'google', reason: `${d.reason}; Google has free-tier room` };
 }
 
 /** The previous rule, kept as the fallback: city list / "China" keywords. */

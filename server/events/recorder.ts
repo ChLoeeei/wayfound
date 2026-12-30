@@ -46,7 +46,32 @@ export class RunCancelledError extends Error {
   }
 }
 
+/** Tool results that are not map-provider content (kept in full even in a redacted run). */
+const NOT_MAP_CONTENT = new Set(['get_destination_context']);
+
+/**
+ * What a redacted run keeps of a map result: Google's terms allow storing
+ * place ids only. A hash lets two runs be compared without the content.
+ */
+export function redactMapContent(content: unknown): { redacted: 'map-provider-content'; placeIds: string[]; sha256: string } {
+  const ids = new Set<string>();
+  const walk = (v: any) => {
+    if (typeof v === 'string' && /^google:[A-Za-z0-9_-]+$/.test(v)) ids.add(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(content);
+  return { redacted: 'map-provider-content', placeIds: [...ids], sha256: createHash('sha256').update(JSON.stringify(content ?? null)).digest('hex') };
+}
+
 export interface RecorderInit {
+  /**
+   * Keep only place ids (and a hash) of map-provider results — tool
+   * results, the tool messages sent back to the model, and the final
+   * itinerary. Set for Google trips (plan item 41: Google content may not
+   * be stored). Such runs cannot be replayed.
+   */
+  redactMapContent?: boolean;
   kind: RunKind;
   config?: RunConfig;
   runId?: string;
@@ -68,12 +93,16 @@ export class RunRecorder {
   private pending = new Map<string, { name: string }>();
   private cancelled = new Set<string>();
   private usedCallIds = new Set<string>();
+  /** Tool name per logged id and per the model's own call id (to tell map results from others when redacting). */
+  private callNames = new Map<string, string>();
+  private readonly redact: boolean;
   private finished = false;
   /** In-memory copy of everything emitted, in order (tests, the eval, trace derivation without a read-back). */
   readonly events: AgentEvent[] = [];
 
   constructor(private readonly sink: EventSink, init: RecorderInit) {
     this.runId = init.runId ?? randomUUID();
+    this.redact = !!init.redactMapContent;
     const now = new Date();
     const days = init.retentionDays === undefined ? DEFAULT_RETENTION_DAYS : init.retentionDays;
     this.info = {
@@ -120,7 +149,7 @@ export class RunRecorder {
       messageRefs.push(h);
       if (!this.loggedHashes.has(h)) {
         this.loggedHashes.add(h);
-        newMessages[h] = JSON.stringify(m);
+        newMessages[h] = JSON.stringify(this.redactMessage(m));
       }
     }
     let toolsRef: string | undefined;
@@ -143,10 +172,11 @@ export class RunRecorder {
       throw err;
     }
     const choice = response.choices?.[0];
+    const message = this.redact ? this.redactAssistant(choice?.message ?? null) : (choice?.message ?? null);
     this.emit(
       'model_response',
       // messageJson: exact bytes (the model's message is sent back in the next request; jsonb would re-order it).
-      { meta, message: choice?.message ?? null, messageJson: JSON.stringify(choice?.message ?? null), finishReason: choice?.finish_reason ?? null, model: (response as any).model ?? params.model },
+      { meta, message, messageJson: JSON.stringify(message), finishReason: choice?.finish_reason ?? null, model: (response as any).model ?? params.model },
       {
         promptTokens: response.usage?.prompt_tokens,
         cachedPromptTokens: (response.usage as any)?.prompt_cache_hit_tokens,
@@ -168,6 +198,8 @@ export class RunRecorder {
     for (let n = 2; this.usedCallIds.has(key); n++) key = `${id}~${n}`;
     this.usedCallIds.add(key);
     this.pending.set(key, { name });
+    this.callNames.set(key, name);
+    this.callNames.set(id, name);
     this.emit('tool_call', { meta, name, args, argsJson: JSON.stringify(args), ...(key !== id ? { modelCallId: id } : {}), ...(rawArguments !== undefined ? { rawArguments } : {}) }, { toolCallId: key });
     return key;
   }
@@ -180,7 +212,17 @@ export class RunRecorder {
   toolResult(id: string, result: unknown, info: { ok: boolean; summary: string; durationMs?: number; meta?: Record<string, any> | null; pois?: unknown[] }): boolean {
     if (this.cancelled.has(id)) return false;
     if (!this.pending.has(id)) throw new Error(`tool result for unknown call id ${id}`);
+    const name = this.pending.get(id)!.name;
     this.pending.delete(id);
+    if (this.redact && !NOT_MAP_CONTENT.has(name)) {
+      const r = redactMapContent(result);
+      this.emit(
+        'tool_result',
+        { ok: info.ok, summary: info.ok ? `${r.placeIds.length} place id(s); content not stored (map provider terms)` : info.summary, content: r, ...(info.meta ? { meta: info.meta } : {}) },
+        { toolCallId: id, durationMs: info.durationMs },
+      );
+      return true;
+    }
     this.emit(
       'tool_result',
       { ok: info.ok, summary: info.summary, content: result, contentJson: JSON.stringify(result), ...(info.meta ? { meta: info.meta } : {}), ...(info.pois?.length ? { pois: info.pois } : {}) },
@@ -206,7 +248,33 @@ export class RunRecorder {
   }
 
   final(payload: Record<string, any>) {
-    this.emit('final_output', payload);
+    this.emit('final_output', this.redact && payload.itinerary !== undefined ? { ...payload, itinerary: redactMapContent(payload.itinerary) } : payload);
+  }
+
+  /**
+   * In a redacted run the model's own text (its plan, outline and final
+   * itinerary repeat Google's names and coordinates) keeps only its length
+   * and hash; its tool calls (the searches it chose) are kept.
+   */
+  private redactAssistant(m: any): any {
+    if (!m || typeof m.content !== 'string' || !m.content) return m;
+    return { ...m, content: JSON.stringify({ ...redactMapContent(m.content), chars: m.content.length }) };
+  }
+
+  /** In a redacted run, a tool message carrying map-provider content keeps only ids and a hash. */
+  private redactMessage(m: any): any {
+    if (!this.redact) return m;
+    if (m?.role === 'assistant') return this.redactAssistant(m);
+    if (m?.role !== 'tool' || typeof m.content !== 'string') return m;
+    const name = this.callNames.get(m.tool_call_id);
+    if (name && NOT_MAP_CONTENT.has(name)) return m;
+    let parsed: unknown = m.content;
+    try {
+      parsed = JSON.parse(m.content);
+    } catch {
+      // not JSON: hash the text itself
+    }
+    return { ...m, content: JSON.stringify(redactMapContent(parsed)) };
   }
 
   error(err: unknown, where = 'run') {

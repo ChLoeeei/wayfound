@@ -635,11 +635,10 @@ export default function ItineraryApp() {
                   {t('map.empty')}
                 </div>
               )}
-              <div className="absolute left-3 bottom-3 bg-surface rounded-lg px-2.5 py-1.5 text-[12px] text-text-muted pointer-events-none z-[400]">
-                {t('map.tiles')}
-              </div>
             </div>
             <div className="flex flex-wrap gap-3 text-[12px] text-text-muted">
+              {/* Under the map, not on it: Google's logo sits on the map's bottom edge and must stay visible. */}
+              <span data-testid="map-provider-note">{t(mapProviderNoteKey(itinerary))}</span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-text-main" />
                 {t('map.legendUnchanged')}
@@ -799,4 +798,13 @@ function normalisePeriod(raw: unknown): 'morning' | 'afternoon' | 'evening' | nu
   if (s.includes('after') || s.includes('下午') || s.includes('lunch') || s.includes('午')) return 'afternoon';
   if (s.includes('even') || s.includes('night') || s.includes('晚') || s.includes('dinner') || s.includes('夜')) return 'evening';
   return 'afternoon';
+}
+
+/** Which map service the shown trip uses, for the note under the map. */
+function mapProviderNoteKey(itinerary: Itinerary | null): string {
+  const p = itinerary?.mapProvider;
+  if (p === 'google') return 'map.providerGoogle';
+  if (p === 'amap') return 'map.providerAmap';
+  if (p === 'free') return 'map.providerFree';
+  return 'map.tiles';
 }

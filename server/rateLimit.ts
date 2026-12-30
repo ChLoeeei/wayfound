@@ -232,6 +232,11 @@ export class Budget {
     return r.ok;
   }
 
+  /** This month's count of a provider billing item. */
+  providerUsage(provider: string, sku: string): Promise<number> {
+    return this.withFallback('provider read', s => s.read('provider', provider, monthPeriod(this.now), sku));
+  }
+
   async status(ip?: string) {
     const t = this.now;
     const read = (scope: UsageScope, subject: string, period: string) => this.withFallback('read', s => s.read(scope, subject, period, 'units'));

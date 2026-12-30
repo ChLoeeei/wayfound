@@ -45,6 +45,9 @@ const INTERNATIONAL_HOSTS = [
   'nominatim.openstreetmap.org',
   'api.openrouteservice.org',
   'api.mapbox.com',
+  // Google Maps Platform (plan item 41)
+  'places.googleapis.com',
+  'routes.googleapis.com',
 ];
 
 export const TOOL_SPECS: ToolSpec[] = [

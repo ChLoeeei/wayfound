@@ -96,6 +96,7 @@ export function sourceOf(name: string, result: unknown, provider: string): strin
   if (!r || typeof r !== 'object' || 'error' in r) return null;
   if (name === 'get_destination_context') return r.source ?? 'wikivoyage';
   if (provider === 'amap') return 'amap';
+  if (provider === 'google') return 'google';
   const ids: string[] = name === 'search_places' ? (r.results ?? []).map((p: any) => String(p?.id ?? '')) : name === 'get_poi_details' ? [String(r.id ?? '')] : [];
   if (name === 'calculate_distance') return r.estimated ? 'straight-line estimate' : 'routing';
   const kinds = new Set(ids.map(id => (id.startsWith('google:') ? 'google' : id.startsWith('geoapify:') ? 'geoapify' : id.startsWith('osm:') ? 'osm' : 'mapbox')));

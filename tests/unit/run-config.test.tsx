@@ -30,6 +30,7 @@ describe('server configurations (item 3)', () => {
       agentPanelTabs: ['preferences'],
       traceRoute: false,
       strictRateLimit: true,
+      googleMaps: true,
     });
   });
 
@@ -41,7 +42,9 @@ describe('server configurations (item 3)', () => {
       agentPanelTabs: ['lessons', 'preferences', 'trace'],
       traceRoute: true,
       strictRateLimit: false,
+      googleMaps: true,
     });
+    expect(featuresFor('eval').googleMaps).toBe(false); // Google results may not be recorded
   });
 
   it('every tool the model is sent belongs to a plugin, in every configuration', () => {

@@ -9,7 +9,8 @@ import { createDeepSeekClient } from "./server/llm";
 import { buildClarifications } from "./src/lib/clarifications";
 import { generateItinerary, type PlanningRequest, type ToolCallRecord } from "./server/agent";
 import { parseLngLat } from "./server/tools/provider";
-import { decideMapProvider, getMapAdapter, isMapProviderId, type MapProviderId } from "./server/maps";
+import { chooseTripProvider, decideMapProvider, getMapAdapter, isMapProviderId, type MapProviderId } from "./server/maps";
+import { setGoogleUsageGate } from "./server/maps/google";
 import { computeSourceAttributions, computeGroundingWarning } from "./server/tools/attributions";
 import { getLiveLibrary, lessonsForRequest } from "./server/experience/live";
 import { ungroundedPlaceNames } from "./server/grounding";
@@ -35,8 +36,9 @@ const REQUEST_ID_PATTERN = /^[a-f0-9-]{36}$/; // matches crypto.randomUUID()'s f
 const RUN_CONFIG: RunConfig = runConfigFromEnv();
 const FEATURES = featuresFor(RUN_CONFIG);
 
-function newRecorder(sink: EventSink | null, kind: "generate" | "replan", destination: string): RunRecorder | undefined {
-  return sink ? new RunRecorder(sink, { kind, config: RUN_CONFIG, destination }) : undefined;
+function newRecorder(sink: EventSink | null, kind: "generate" | "replan", destination: string, mapProvider?: string): RunRecorder | undefined {
+  // Google trips keep only place ids of map results in the log (Google terms).
+  return sink ? new RunRecorder(sink, { kind, config: RUN_CONFIG, destination, redactMapContent: mapProvider === "google" }) : undefined;
 }
 
 /** Aborted when the client goes away before the response is sent (item 8: a stale run stops and its late results are dropped). */
@@ -82,6 +84,9 @@ async function startServer() {
   );
   const limited = (weight: number) => rateLimit(usage, weight);
   const runBudget = { maxToolCalls: caps.runMaxToolCalls, maxPromptTokens: caps.runMaxPromptTokens };
+  // Google billing items are counted in the same budget table, per month (plan item 41).
+  setGoogleUsageGate((sku, cap) => usage.consumeProvider("google", sku, 1, cap));
+  const googlePeek = (sku: string) => usage.providerUsage("google", sku);
 
   let eventSink: EventSink | null = null;
   try {
@@ -256,9 +261,9 @@ async function startServer() {
       // Without the toggle (online) the request cannot turn the library off; the client hides it.
       const lessons = FEATURES.libraryInPrompts ? lessonsForRequest(FEATURES.libraryToggle ? useLibrary : true, destination) : undefined;
       // Decided by code before generation, never by the model; fixed for the trip's lifetime.
-      const route = await decideMapProvider(destination);
+      const route = await chooseTripProvider(destination, { googleAllowed: FEATURES.googleMaps, peek: googlePeek });
       console.log(`[maps] ${destination} -> ${route.provider} (${route.method}: ${route.reason})`);
-      recorder = newRecorder(eventSink, "generate", destination);
+      recorder = newRecorder(eventSink, "generate", destination, route.provider);
       if (recorder) requestId = recorder.runId;
       // One generation per visitor at a time; a superseded one is cancelled by the client and releases quickly.
       release = await usage.lockRun(clientIp(req), requestId);
@@ -382,7 +387,7 @@ async function startServer() {
       }
       // Trips saved before mapProvider existed get one now, the same way generation decides it.
       if (!isMapProviderId(body.itinerary.mapProvider)) body.itinerary.mapProvider = (await decideMapProvider(body.itinerary.destination ?? "")).provider;
-      const recorder = newRecorder(eventSink, "replan", body.itinerary.destination ?? "");
+      const recorder = newRecorder(eventSink, "replan", body.itinerary.destination ?? "", body.itinerary.mapProvider);
       const requestId = recorder?.runId ?? randomUUID();
       const result = await replanItinerary(
         {
@@ -478,7 +483,9 @@ async function startServer() {
   // doubles as the path-traversal guard before touching the filesystem.
   // What this configuration shows (client buttons, panel tabs). No secrets here.
   app.get("/api/config", (_req, res) => {
-    res.json({ config: RUN_CONFIG, features: FEATURES });
+    // The browser key is public by design (restricted by HTTP referrer in Google Cloud); the server key never leaves the server.
+    const googleMapsBrowserKey = FEATURES.googleMaps ? process.env.GOOGLE_MAPS_BROWSER_KEY?.trim() || null : null;
+    res.json({ config: RUN_CONFIG, features: { ...FEATURES, googleMapsBrowserKey } });
   });
 
   app.get("/api/trace/:requestId", async (req, res) => {

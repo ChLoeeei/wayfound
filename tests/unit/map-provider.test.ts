@@ -65,10 +65,10 @@ describe('map adapters', () => {
     expect(new ToolContext('北京', 'demo')).toMatchObject({ mapProvider: 'amap' }); // old rule without one
   });
 
-  it('cache labels stay what the recordings use; Google is not connected yet', () => {
+  it('cache labels stay what the recordings use; Google has its own (never cached)', () => {
     expect(getMapAdapter('amap').cacheLabel).toBe('amap');
     expect(getMapAdapter('free').cacheLabel).toBe('mapbox');
-    expect(() => getMapAdapter('google')).toThrow(/not connected yet/);
+    expect(getMapAdapter('google').cacheLabel).toBe('google');
     expect(isMapProviderId('free')).toBe(true);
     expect(isMapProviderId('mapbox')).toBe(false);
   });

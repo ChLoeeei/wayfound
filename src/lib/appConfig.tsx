@@ -16,6 +16,8 @@ export interface AppFeatures {
   libraryToggle: boolean;
   compareMode: boolean;
   agentPanelTabs: PanelTab[];
+  /** Maps JavaScript API key for Google trips (public, referrer-restricted); null = no Google base map. */
+  googleMapsBrowserKey?: string | null;
 }
 
 export const ALL_FEATURES: AppFeatures = { libraryToggle: true, compareMode: true, agentPanelTabs: ['lessons', 'preferences', 'trace'] };
@@ -28,7 +30,12 @@ export function parseFeatures(body: unknown): AppFeatures | null {
   const f = (body as any)?.features;
   if (!f || typeof f !== 'object') return null;
   const tabs = Array.isArray(f.agentPanelTabs) ? f.agentPanelTabs.filter((t: unknown): t is PanelTab => t === 'lessons' || t === 'preferences' || t === 'trace') : [];
-  return { libraryToggle: f.libraryToggle === true, compareMode: f.compareMode === true, agentPanelTabs: tabs };
+  return {
+    libraryToggle: f.libraryToggle === true,
+    compareMode: f.compareMode === true,
+    agentPanelTabs: tabs,
+    googleMapsBrowserKey: typeof f.googleMapsBrowserKey === 'string' && f.googleMapsBrowserKey ? f.googleMapsBrowserKey : null,
+  };
 }
 
 export function AppConfigProvider({ children, initial }: { children: React.ReactNode; initial?: AppFeatures }) {

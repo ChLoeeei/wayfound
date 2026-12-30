@@ -135,6 +135,10 @@
   "map": {
     "title": "地图",
     "tiles": "地图底图：中国大陆用高德，其他地区用 OpenStreetMap",
+    "providerAmap": "地图：高德地图",
+    "providerFree": "地图：OpenStreetMap",
+    "providerGoogle": "地图：Google 地图",
+    "googleUnavailable": "这份行程用的是 Google 地图，目前无法加载。",
     "legendUnchanged": "地点",
     "legendSelected": "选中的地点",
     "empty": "生成行程后，路线会显示在这里",

@@ -135,6 +135,10 @@
   "map": {
     "title": "Map",
     "tiles": "Map tiles: OpenStreetMap outside China, Amap inside",
+    "providerAmap": "Map: Amap",
+    "providerFree": "Map: OpenStreetMap",
+    "providerGoogle": "Map: Google Maps",
+    "googleUnavailable": "This trip uses Google Maps, which is not available right now.",
     "legendUnchanged": "Stop",
     "legendSelected": "Selected stop",
     "empty": "Your route appears here once a plan exists",

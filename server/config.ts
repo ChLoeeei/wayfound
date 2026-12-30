@@ -34,6 +34,8 @@ export interface FeatureFlags {
   traceRoute: boolean;
   /** Daily per-IP / site-wide caps (server/rateLimit.ts) applied by default. */
   strictRateLimit: boolean;
+  /** New trips outside mainland China may use Google Maps (plan item 41) when it has free-tier room. */
+  googleMaps: boolean;
 }
 
 export interface Plugin {
@@ -80,6 +82,12 @@ export const PLUGINS: Plugin[] = [
     features: { agentPanelTabs: ['lessons', 'trace'], traceRoute: true, compareMode: true },
   },
   {
+    name: 'google-maps',
+    description: 'Google Places / Routes / Maps JavaScript for trips outside mainland China while the free tier lasts; the free chain otherwise. Off in eval (Google results may not be recorded).',
+    configs: ['online', 'demo'],
+    features: { googleMaps: true },
+  },
+  {
     name: 'strict-rate-limit',
     description: 'Daily per-IP and site-wide caps on model and map calls.',
     configs: ['online'],
@@ -94,6 +102,7 @@ const NO_FEATURES: FeatureFlags = {
   agentPanelTabs: [],
   traceRoute: false,
   strictRateLimit: false,
+  googleMaps: false,
 };
 
 const TAB_ORDER: PanelTab[] = ['lessons', 'preferences', 'trace'];

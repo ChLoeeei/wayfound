@@ -1,6 +1,9 @@
 import React from 'react';
 import type { Itinerary } from '../types';
 import { getMapProvider } from '../../server/tools/provider';
+import GoogleMapPane from './GoogleMapPane';
+import { useFeatures } from '../lib/appConfig';
+import { useT } from '../i18n';
 import AmapMapPane from './AmapMapPane';
 import LeafletMapPane from './LeafletMapPane';
 
@@ -35,8 +38,13 @@ export const MARKER_COLORS = { stop: '#16181D', selected: '#0F6E66', route: '#0F
  * from one engine to the other in place.
  */
 export default function MapPane(props: MapPaneProps) {
+  const googleKey = useFeatures().googleMapsBrowserKey;
   // The trip's stored provider decides (server/maps); trips saved before it existed fall back to the destination rule.
   const stored = props.itinerary?.mapProvider;
+  // Google results must be shown on a Google map (Google terms).
+  if (stored === 'google') {
+    return googleKey ? <GoogleMapPane key="google" apiKey={googleKey} {...props} /> : <MapUnavailable />;
+  }
   const provider = stored ? (stored === 'amap' ? 'amap' : 'mapbox') : props.itinerary ? getMapProvider(props.itinerary.destination) : 'amap';
 
   if (provider === 'amap') {
@@ -44,4 +52,14 @@ export default function MapPane(props: MapPaneProps) {
   }
 
   return <LeafletMapPane key="leaflet" {...props} />;
+}
+
+/** A Google trip without the browser key: show no map rather than Google places on another map. */
+function MapUnavailable() {
+  const t = useT();
+  return (
+    <div className="w-full h-full flex items-center justify-center text-text-muted text-[13px] px-6 text-center" data-testid="map-unavailable">
+      {t('map.googleUnavailable')}
+    </div>
+  );
 }

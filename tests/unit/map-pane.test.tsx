@@ -66,3 +66,26 @@ describe('MapPane routing', () => {
     expect(screen.getByTestId('amap-map-pane')).toBeTruthy();
   });
 });
+
+describe('MapPane: Google trips', () => {
+  it('a Google trip gets the Google map, or no map without a browser key', async () => {
+    vi.doMock('../../src/components/GoogleMapPane', () => ({ default: () => <div data-testid="google-map-pane" /> }));
+    vi.resetModules();
+    const { default: Pane } = await import('../../src/components/MapPane');
+    const { AppConfigProvider } = await import('../../src/lib/appConfig');
+    const trip = { title: 't', destination: 'Tokyo', startDate: '', endDate: '', days: [], mapProvider: 'google' as const };
+    const withKey = render(
+      <AppConfigProvider initial={{ libraryToggle: false, compareMode: false, agentPanelTabs: [], googleMapsBrowserKey: 'k' }}>
+        <Pane itinerary={trip} selectedPlaceId={null} onSelectPlace={() => {}} activeDay={null} />
+      </AppConfigProvider>,
+    );
+    expect(withKey.getByTestId('google-map-pane')).toBeTruthy();
+    withKey.unmount();
+    const noKey = render(
+      <AppConfigProvider initial={{ libraryToggle: false, compareMode: false, agentPanelTabs: [], googleMapsBrowserKey: null }}>
+        <Pane itinerary={trip} selectedPlaceId={null} onSelectPlace={() => {}} activeDay={null} />
+      </AppConfigProvider>,
+    );
+    expect(noKey.getByTestId('map-unavailable')).toBeTruthy();
+  });
+});
