@@ -276,7 +276,7 @@ export default function PlaceCard({
             <span>{meta.join(' · ')}</span>
           </div>
 
-          {(changed || place.locked || place.unverified) && (
+          {(changed || place.locked || place.unverified || place.hoursWarning || place.reservation || place.fromUser) && (
             <div className="flex flex-wrap gap-1.5">
               {changed && (
                 <span className="text-xs font-semibold text-updated-text bg-updated-chip px-2 py-0.5 rounded-full" data-testid={`place-updated-${place.id}`}>
@@ -286,6 +286,21 @@ export default function PlaceCard({
               {place.locked && (
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-text-muted bg-bg-base px-2 py-0.5 rounded-full" data-testid={`place-locked-${place.id}`}>
                   <Lock size={10} /> {t('place.locked')}
+                </span>
+              )}
+              {place.hoursWarning && (
+                <span className="text-xs font-semibold text-delete bg-delete-tint px-2 py-0.5 rounded-full" title={place.openingHours} data-testid={`place-hours-${place.id}`}>
+                  {t(place.hoursWarning === 'closed' ? 'place.hoursClosed' : 'place.hoursOutside')}
+                </span>
+              )}
+              {place.reservation && (
+                <span className="text-xs font-medium text-accent-deep bg-accent-tint px-2 py-0.5 rounded-full" data-testid={`place-reservation-${place.id}`}>
+                  {t('place.reservation')}
+                </span>
+              )}
+              {place.fromUser && (
+                <span className="text-xs font-medium text-text-muted bg-bg-base px-2 py-0.5 rounded-full" data-testid={`place-from-${place.id}`}>
+                  {t(place.fromUser === 'screenshot' ? 'place.fromScreenshot' : 'place.fromLink')}
                 </span>
               )}
               {place.unverified && (
@@ -371,6 +386,7 @@ export default function PlaceCard({
             </figure>
           )}
           {place.aiNote && <p className="m-0 text-sm text-text-main/90 leading-relaxed">{place.aiNote}</p>}
+          {place.openingHours && <p className="m-0 text-[12px] text-text-muted">{t('place.hours', { hours: place.openingHours })}</p>}
         </div>
       )}
     </article>

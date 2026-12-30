@@ -158,6 +158,8 @@ export async function replayGeneration(events: AgentEvent[]): Promise<ReplayRepo
       // Runs logged before mapProvider existed used the city-list rule (the default).
       mapProvider: input.mapProvider ?? undefined,
       runBudget: input.runBudget ?? undefined,
+      // Runs logged before the plan check existed ran without it.
+      planCheck: input.planCheck === true,
       lessons,
       toolRunner,
     });

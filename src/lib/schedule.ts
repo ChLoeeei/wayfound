@@ -71,10 +71,12 @@ export function repackTimes<T extends Itinerary>(itinerary: T): T {
   const out: T = JSON.parse(JSON.stringify(itinerary));
   for (const day of out.days ?? []) {
     let prev: Place | undefined;
+    // The day's usable time from the flights / hotel (Itinerary.dayWindows): nothing before landing.
+    const dayStart = out.dayWindows?.[day.dayNumber]?.start ?? 0;
     const slots = [...(day.slots ?? [])].sort((a, b) => PERIOD_ORDER.indexOf(a.period) - PERIOD_ORDER.indexOf(b.period));
     for (const slot of slots) {
       const window = PERIOD_WINDOWS[slot.period] ?? PERIOD_WINDOWS.afternoon;
-      let cursor = window[0];
+      let cursor = Math.max(window[0], dayStart);
       for (const place of slot.places ?? []) {
         if (!place.slotId) place.slotId = newSlotId();
         const travel = prev ? estimateTravel(prev.coordinates, place.coordinates) : undefined;

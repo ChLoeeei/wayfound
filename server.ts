@@ -8,11 +8,13 @@ import OpenAI from "openai";
 import { createDeepSeekClient } from "./server/llm";
 import { buildClarifications } from "./src/lib/clarifications";
 import { generateItinerary, type PlanningRequest, type ToolCallRecord } from "./server/agent";
+import type { TripLeg, TripLogistics } from "./src/types";
 import { parseLngLat } from "./server/tools/provider";
 import { chooseTripProvider, decideMapProvider, getMapAdapter, isMapProviderId, type MapProviderId } from "./server/maps";
 import { setGoogleUsageGate } from "./server/maps/google";
 import { GoogleContentUnavailableError, ShareUnavailableError, hydrateGoogleTrip, loadSharedTrip, shareTrip } from "./server/shares";
 import { googlePhoto, wikiPhoto } from "./server/placePhotos";
+import { FlightSearchUnavailableError, searchFlights } from "./server/flights";
 import { GoogleQuotaError } from "./server/maps/google";
 import { computeSourceAttributions, computeGroundingWarning } from "./server/tools/attributions";
 import { getLiveLibrary, lessonsForRequest } from "./server/experience/live";
@@ -65,6 +67,31 @@ function proxyAmapImageUrl(url: string | undefined): string | undefined {
     return `/api/image-proxy?url=${encodeURIComponent(url)}`;
   }
   return url;
+}
+
+/** Keeps only well-formed logistics fields from the request (times "HH:MM", known modes, short strings). */
+function sanitizeLogistics(raw: any): TripLogistics | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const time = (t: unknown) => (typeof t === "string" && /^([01]?\d|2[0-3]):[0-5]\d$/.test(t.trim()) ? t.trim() : undefined);
+  const str = (v: unknown, n = 120) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
+  const leg = (l: any): TripLeg | undefined => {
+    const t = time(l?.time);
+    if (!t) return undefined;
+    const mode = l?.mode === "flight" || l?.mode === "train" ? l.mode : "other";
+    return { mode, time: t, place: str(l?.place), international: typeof l?.international === "boolean" ? l.international : undefined, flightNumber: str(l?.flightNumber, 12) };
+  };
+  const c = raw.lodging?.coordinates;
+  const coords = c && Number.isFinite(c.lat) && Number.isFinite(c.lng) ? { lat: Number(c.lat), lng: Number(c.lng) } : undefined;
+  const lodgingName = str(raw.lodging?.name);
+  const out: TripLogistics = {
+    transportStatus: ["booked", "not_booked", "no_flight"].includes(raw.transportStatus) ? raw.transportStatus : undefined,
+    arrival: leg(raw.arrival),
+    departure: leg(raw.departure),
+    origin: str(raw.origin, 60),
+    lodgingStatus: raw.lodgingStatus === "booked" || raw.lodgingStatus === "not_booked" ? raw.lodgingStatus : undefined,
+    lodging: lodgingName ? { name: lodgingName, address: str(raw.lodging?.address, 200), coordinates: coords, checkIn: time(raw.lodging?.checkIn) ?? "15:00", checkOut: time(raw.lodging?.checkOut) ?? "12:00" } : undefined,
+  };
+  return out;
 }
 
 async function startServer() {
@@ -252,7 +279,7 @@ async function startServer() {
     const pois: Poi[] = [];
 
     try {
-      const { destination, days, people, preferences, groupType, budget, specialNeeds, startDate, endDate, clarifications, memoryContext, language, useLibrary } = req.body as PlanningRequest & { useLibrary?: unknown };
+      const { destination, days, people, preferences, groupType, budget, specialNeeds, startDate, endDate, clarifications, memoryContext, language, useLibrary, logistics } = req.body as PlanningRequest & { useLibrary?: unknown };
 
       if (!destination || !days) {
         return res.status(400).json({ error: "Destination and days are required." });
@@ -290,6 +317,8 @@ async function startServer() {
           memoryContext,
           // Only 'en' / 'zh' reach the prompt; anything else is dropped.
           language: language === 'en' || language === 'zh' ? language : undefined,
+          // Flights / trains and hotel (items 10–11); validated loosely, kept with this trip only.
+          logistics: sanitizeLogistics(logistics),
         },
         { client: deepseek, trace, lessons, pois, recorder, signal, config: RUN_CONFIG, runBudget, mapProvider: route.provider },
       );
@@ -331,7 +360,8 @@ async function startServer() {
 
       // v2 structured state: slot ids, estimated times and travel, version
       // (server/structure.ts). Outside the agent, so eval output is unchanged.
-      const structured = { ...structureItinerary(itinerary as any, pois), mapProvider: route.provider };
+      const cleanLogistics = sanitizeLogistics(logistics);
+      const structured = { ...structureItinerary(itinerary as any, pois), mapProvider: route.provider, ...(cleanLogistics ? { logistics: cleanLogistics } : {}) };
 
       res.json({
         ...(structured as object),
@@ -548,6 +578,22 @@ async function startServer() {
       if (error instanceof GoogleQuotaError) return res.json({ photo: null, reason: "quota" });
       console.error("[photos] google photo failed:", error?.message ?? error);
       res.json({ photo: null });
+    }
+  });
+
+  // Flight search when nothing is booked (plan item 12): 501 until a data source is chosen.
+  app.get("/api/flights", limited(1), async (req, res) => {
+    try {
+      const origin = String(req.query.origin ?? "").trim().slice(0, 60);
+      const destination = String(req.query.destination ?? "").trim().slice(0, 60);
+      const date = String(req.query.date ?? "");
+      const direction = req.query.direction === "return" ? "return" : "outbound";
+      if (!origin || !destination || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "origin, destination and date are required." });
+      res.json({ options: await searchFlights({ origin, destination, date, direction }) });
+    } catch (error: any) {
+      if (error instanceof FlightSearchUnavailableError) return res.status(501).json({ error: error.message, code: "flight_search_unavailable" });
+      console.error("Error searching flights:", error);
+      res.status(500).json({ error: "Failed to search flights." });
     }
   });
 

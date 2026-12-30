@@ -42,7 +42,7 @@ interface AmapTextSearchRaw {
     location: string;
     type: string;
     typecode: string;
-    biz_ext?: { rating?: string };
+    biz_ext?: { rating?: string; opentime2?: string | unknown[]; open_time?: string | unknown[] };
     photos?: Array<{ url?: string }>;
   }>;
 }
@@ -63,7 +63,15 @@ function parsePoi(raw: NonNullable<AmapTextSearchRaw['pois']>[number]): AmapPoi 
     typecode: raw.typecode,
     rating: ratingStr ? parseFloat(ratingStr) || undefined : undefined,
     photoUrl: raw.photos?.[0]?.url,
+    ...amapHours(raw.biz_ext),
   };
+}
+
+/** Amap gives hours as free text (opentime2, else open_time); an empty value comes back as []. */
+function amapHours(biz: { opentime2?: string | unknown[]; open_time?: string | unknown[] } | undefined): { openingHours?: string; reservation?: 'required' } {
+  const text = [biz?.opentime2, biz?.open_time].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+  if (!text) return {};
+  return { openingHours: text.trim(), ...(/需.{0,4}预约|实名预约|提前预约/.test(text) ? { reservation: 'required' as const } : {}) };
 }
 
 /**

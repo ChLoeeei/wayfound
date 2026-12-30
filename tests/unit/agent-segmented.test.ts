@@ -105,7 +105,7 @@ describe('segmented long-trip generation', () => {
       JSON.stringify({ days: [day(7)] }),
     ]);
     const stepTrace: AgentStepRecord[] = [];
-    const it = (await generateItinerary(req(7), { client, stepTrace })) as any;
+    const it = (await generateItinerary(req(7), { planCheck: false, client, stepTrace })) as any;
     expect(it.days.map((d: any) => d.dayNumber)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(it.dayThemes).toBeUndefined();
     expect(it.title).toBe('T');
@@ -127,7 +127,7 @@ describe('segmented long-trip generation', () => {
       JSON.stringify({ days: [day(4, 'Invented Place'), day(5, '天山天池'), day(6, '红山公园')] }),
     ]);
     const trace: ToolCallRecord[] = [];
-    const it = (await generateItinerary(req(6), { client, trace })) as any;
+    const it = (await generateItinerary(req(6), { planCheck: false, client, trace })) as any;
     for (const r of requests.slice(2)) {
       expect(r.messages.at(-1).content).toContain('Places returned by search_places');
       expect(r.messages.at(-1).content).toContain('- 天山天池 | attraction | 43.88,88.13');
@@ -150,14 +150,14 @@ describe('segmented long-trip generation', () => {
       JSON.stringify([day(1), day(2), day(3)]), // bare array is accepted
       JSON.stringify({ days: { '4': day(4), '5': day(5), '6': day(6) } }),
     ]);
-    const it = (await generateItinerary(req(6), { client })) as any;
+    const it = (await generateItinerary(req(6), { planCheck: false, client })) as any;
     expect(it.days).toHaveLength(6);
     expect(requests).toHaveLength(5);
   });
 
   it('throws with every raw reply attached when a segment is unusable even after the retry', async () => {
     const { client } = fakeClient([outline(6), 'garbage one', '{"oops": true}']);
-    const err: any = await generateItinerary(req(6), { client }).catch(e => e);
+    const err: any = await generateItinerary(req(6), { planCheck: false, client }).catch(e => e);
     expect(err).toBeInstanceOf(SegmentedGenerationError);
     expect(err.message).toMatch(/days 1-3 were not returned as valid JSON/);
     expect(err.rawReplies.map((r: any) => r.content)).toEqual([outline(6), 'garbage one', '{"oops": true}']);
@@ -166,7 +166,7 @@ describe('segmented long-trip generation', () => {
   it('keeps a complete itinerary if the model writes it all at once anyway', async () => {
     const full = { title: 'Full', days: Array.from({ length: 6 }, (_, i) => day(i + 1)) };
     const { client, requests } = fakeClient([JSON.stringify(full)]);
-    const it = (await generateItinerary(req(6), { client })) as any;
+    const it = (await generateItinerary(req(6), { planCheck: false, client })) as any;
     expect(it.title).toBe('Full');
     expect(requests).toHaveLength(1);
   });
@@ -176,7 +176,7 @@ describe('short trips (<= 5 days) never touch the segmented path', () => {
   it.each([1, 3, 5])('%i-day trip: one completion, original prompt, no grounding list, no re-search, no marking', async days => {
     const { client, requests } = fakeClient([JSON.stringify({ title: 'Short', days: Array.from({ length: days }, (_, i) => day(i + 1)) })]);
     const stepTrace: AgentStepRecord[] = [];
-    const it = (await generateItinerary(req(days), { client, stepTrace })) as any;
+    const it = (await generateItinerary(req(days), { planCheck: false, client, stepTrace })) as any;
     expect(it.days).toHaveLength(days);
     expect(requests).toHaveLength(1);
     expect(requests[0].max_tokens).toBe(MAX_OUTPUT_TOKENS);

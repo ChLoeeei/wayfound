@@ -221,6 +221,7 @@ export default function ItineraryApp() {
           memoryContext: memoryContext || undefined,
           language: lang,
           useLibrary: libraryOn,
+          ...(input.logistics ? { logistics: input.logistics } : {}),
         }),
       });
 

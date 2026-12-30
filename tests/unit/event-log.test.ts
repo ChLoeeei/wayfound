@@ -90,7 +90,7 @@ async function run(days: number, replies: Reply[], extra: Record<string, any> = 
   let error: unknown;
   let result: any;
   try {
-    result = await generateItinerary(req(days), { client, stepTrace, trace, recorder, ...extra });
+    result = await generateItinerary(req(days), { planCheck: false, client, stepTrace, trace, recorder, ...extra });
   } catch (err) {
     error = err;
   }
@@ -335,7 +335,7 @@ describe('event sinks', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const recorder = new RunRecorder(broken, { kind: 'generate' });
     const { client } = fakeClient([itinerary(2)]);
-    const it = await generateItinerary(req(2), { client, recorder });
+    const it = await generateItinerary(req(2), { planCheck: false, client, recorder });
     await recorder.finish('ok');
     expect((it as any).days).toHaveLength(2);
     expect(spy).toHaveBeenCalled();

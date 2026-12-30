@@ -119,6 +119,8 @@ interface GeoapifyFeature {
     lat?: number;
     categories?: string[];
     result_type?: string;
+    opening_hours?: string;
+    datasource?: { raw?: { opening_hours?: string; reservation?: string } };
   };
   geometry?: { type: string; coordinates?: [number, number] };
 }
@@ -142,6 +144,9 @@ function featureToPoi(f: GeoapifyFeature): Poi | null {
     // Same content gap as Overpass/Mapbox results — OSM data has neither.
     rating: undefined,
     photoUrl: undefined,
+    // Place details carry the OSM opening_hours / reservation tags (the geocoding search does not).
+    ...((p.opening_hours ?? p.datasource?.raw?.opening_hours) ? { openingHours: p.opening_hours ?? p.datasource?.raw?.opening_hours } : {}),
+    ...(p.datasource?.raw?.reservation === 'required' ? { reservation: 'required' as const } : p.datasource?.raw?.reservation === 'recommended' ? { reservation: 'recommended' as const } : {}),
   };
 }
 

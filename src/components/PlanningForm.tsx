@@ -5,10 +5,12 @@ import {
   PlanningInput,
   SpecialNeed,
   Vibe,
+  TripLogistics,
 } from '../types';
 import { Calendar, Loader2, Navigation, Users } from 'lucide-react';
 import { emptyMemory, type TravelMemory } from '../lib/memory';
 import { useT } from '../i18n';
+import LogisticsFields from './LogisticsFields';
 
 interface PlanningFormProps {
   loading: boolean;
@@ -108,6 +110,8 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
     memory.preferredVibes.length > 0 ? memory.preferredVibes.slice(0, 3) : ['food'],
   );
   const [budget, setBudget] = useState<BudgetRange>(() => memory.lastBudget ?? DEFAULT_BUDGET);
+  // Flights / trains and hotel (plan item 10): this trip only, never remembered.
+  const [logistics, setLogistics] = useState<TripLogistics>({});
   // What the two fields show while typing (may be empty or invalid for a moment).
   const [budgetText, setBudgetText] = useState(() => ({ min: String(budget.min), max: String(budget.max) }));
   const pickBudget = (b: BudgetRange) => {
@@ -134,6 +138,7 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
     vibes,
     budget,
     specialNeeds,
+    logistics,
   };
 
   const valid = isPlanningInputValid(input);
@@ -222,6 +227,9 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
           {t('form.daysTotal', { count: days })}
         </p>
       )}
+
+      {/* Transport and hotel, right under the dates (plan item 10) */}
+      <LogisticsFields destination={destination.trim()} startDate={startDate} endDate={endDate} value={logistics} onChange={setLogistics} />
 
       {/* People + Group Type */}
       <div className="grid grid-cols-5 gap-3">

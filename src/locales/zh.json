@@ -207,7 +207,7 @@
     "viewDetails": "查看详情",
     "openInAmap": "在高德地图打开",
     "openInGoogleMaps": "在 Google 地图打开",
-    "hours": "{hours} 小时",
+    "hours": "营业时间：{hours}",
     "free": "免费",
     "types": {
       "attraction": "景点",
@@ -226,7 +226,12 @@
     "photoBy": "照片：",
     "moveToDay": "移到",
     "enlargePhoto": "{name} 的照片，点击放大",
-    "showMore": "展开全文"
+    "showMore": "展开全文",
+    "hoursClosed": "当天可能闭馆",
+    "hoursOutside": "可能不在营业时间",
+    "reservation": "需预约",
+    "fromScreenshot": "来自你的截图",
+    "fromLink": "来自你的链接"
   },
   "search": {
     "title": "添加地点",
@@ -434,5 +439,55 @@
       "decode": "无法读取这张图片。",
       "request": "照片识别失败：{error}"
     }
+  },
+  "logistics": {
+    "transport": "交通",
+    "transportStatus": {
+      "booked": "已订航班",
+      "not_booked": "还没订",
+      "no_flight": "不坐飞机（火车或自驾）"
+    },
+    "arrival": "到达",
+    "departure": "离开",
+    "arrivalTime": "到达时间",
+    "departureTime": "离开时间",
+    "airport": "机场（选填）",
+    "station": "车站或地点（选填）",
+    "international": "国际航班",
+    "localTime": "时间按目的地当地时间填写。",
+    "lodging": "住宿",
+    "lodgingStatus": {
+      "booked": "已订",
+      "not_booked": "还没订"
+    },
+    "hotelPlaceholder": "酒店名或地址",
+    "find": "查找",
+    "hotelSearchFailed": "没能搜索酒店。",
+    "noHotel": "没有找到，试试全名或地址。",
+    "changeHotel": "更换",
+    "checkIn": "入住",
+    "checkOut": "退房",
+    "lodgingAreaHint": "行程里会建议住在哪个区域。",
+    "defaultTimes": "按默认时间安排（第 1 天 10:00 开始，最后一天 18:00 结束），填写航班后可以重排。"
+  },
+  "flights": {
+    "origin": "出发城市",
+    "search": "查航班",
+    "failed": "航班搜索失败。",
+    "unavailable": "航班搜索还没接数据源。订好之后把时间填上，或者先跳过。",
+    "outbound": "去程",
+    "return": "返程",
+    "none": "这一天没有找到航班。",
+    "reason": {
+      "cheapest": "最便宜",
+      "fastest": "最快",
+      "best_time": "时间最合适"
+    },
+    "direct": "直飞",
+    "stops_one": "经停 {count} 次",
+    "stops_other": "经停 {count} 次",
+    "priceAt": "价格查询于 {time}，以实际为准。",
+    "view": "查看",
+    "choose": "选这个"
   }
 }

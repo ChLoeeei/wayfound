@@ -1,7 +1,12 @@
 import OpenAI from 'openai';
 import { runTool, toolDefinitions, ToolContext } from './tools';
 import { toolCallBudgetHook } from './tools/pipeline';
+import { parseLngLat } from './tools/provider';
 import type { MapProviderId } from './maps';
+import type { TripLogistics } from '../src/types';
+import { computeTripWindows } from './logistics';
+import { annotateHours, checkPlan, poiFor, type PlanIssue } from './planCheck';
+import { repackTimes } from '../src/lib/schedule';
 import { normalizePlaceType } from '../src/lib/placeTypes';
 import type { Poi } from './tools/provider';
 import { RunCancelledError, cancelOnAbort, type RunConfig, type RunRecorder, type StepMeta } from './events';
@@ -146,6 +151,12 @@ export interface PlanningRequest {
    * byte-identical to the committed baselines.
    */
   language?: 'en' | 'zh';
+  /**
+   * Flights / trains and hotel (plan items 10–11). When present, the prompt
+   * gains the first / last day rules and the plan check enforces them.
+   * Absent in the eval harness, which keeps its prompts unchanged.
+   */
+  logistics?: TripLogistics;
 }
 
 const LANGUAGE_LINE: Record<'en' | 'zh', string> = {
@@ -299,6 +310,12 @@ export interface RunAgentOptions {
    * written as at the step cap. 0 or absent = no cap.
    */
   runBudget?: { maxToolCalls?: number; maxPromptTokens?: number };
+  /**
+   * The plan check (plan item 24) before the plan is returned. Default on;
+   * unit tests of the loop mechanics turn it off, and replays of runs logged
+   * before it existed run without it.
+   */
+  planCheck?: boolean;
   /** The trip's map provider (server/maps decideMapProvider). Default: the old city-list rule. */
   mapProvider?: MapProviderId;
   /** Replaces runTool (event-log replay feeds recorded results through it; server/events/replayRun.ts). */
@@ -431,6 +448,7 @@ async function generateItineraryCore(req: PlanningRequest, opts: RunAgentOptions
     runBudget: opts.runBudget ?? null,
     recoveryDisabled: RECOVERY_DISABLED,
     stepDashboard: stepDashboardOn(),
+    planCheck: opts.planCheck !== false,
     lessonIds: lessonBlock ? [...opts.lessons!.ids] : [],
   });
   if (lessonBlock) {
@@ -732,7 +750,7 @@ async function writeSegmentedItinerary(
   if (outline && extractSegmentDays(outline).length === req.days) {
     if (opts.stepTrace?.length) opts.stepTrace[opts.stepTrace.length - 1].isFinal = true;
     marks.finalStep = firstStep - 1;
-    return reground({ ...outline, days: extractSegmentDays(outline) });
+    return regroundPlaces({ ...outline, days: extractSegmentDays(outline) }, req, opts, ctx, step++, '(segmented: re-search ungrounded places)');
   }
   if (!outline || !Array.isArray(outline.dayThemes)) {
     const ask = `Stop calling tools. Reply with ONLY the trip outline JSON (no places yet), one dayThemes entry per day for all ${req.days} days:\n${OUTLINE_SCHEMA_HINT}`;
@@ -781,46 +799,246 @@ async function writeSegmentedItinerary(
   marks.finalStep = step - 1;
 
   const { dayThemes: _themes, ...meta } = outline;
-  return reground({ ...meta, days });
+  return regroundPlaces({ ...meta, days }, req, opts, ctx, step++, '(segmented: re-search ungrounded places)');
 
-  // 3. Grounding check + re-search.
-  async function reground(itinerary: Record<string, any>): Promise<Record<string, any>> {
-    const places: any[] = (itinerary.days ?? []).flatMap((d: any) => (d?.slots ?? []).flatMap((s: any) => s?.places ?? []));
-    let searches = 0;
-    const record: AgentStepRecord = { step: step++, timestamp: new Date().toISOString(), reasoning: '(segmented: re-search ungrounded places)', toolCalls: [], isFinal: false, segment: 'reground' };
-    const meta: StepMeta = { step: record.step, label: record.reasoning, segment: 'reground' };
-    for (const p of places) {
-      if (!p?.name) continue;
-      const known = () => ctx.allPois().find(poi => nameMatches(poi.name, String(p.name)));
-      if (known()) continue;
-      if (searches >= MAX_REGROUND_SEARCHES) {
-        p.unverified = true;
-        continue;
-      }
-      searches++;
-      const args = { keywords: String(p.name), region: req.destination, limit: 5 };
-      let result: unknown;
-      try {
-        result = await execTool(opts, ctx, { id: `reground-${searches}`, name: 'search_places', args }, meta);
-      } catch (err: any) {
-        if (err instanceof RunCancelledError) throw err;
-        result = { error: err?.message ?? String(err) };
-      }
-      const ok = !(result && typeof result === 'object' && 'error' in (result as any));
-      const resultSummary = summariseToolResult('search_places', args, result);
-      opts.trace?.push({ step: record.step, name: 'search_places', args, ok, resultSummary });
-      record.toolCalls.push({ name: 'search_places', args, ok, resultSummary });
-      const hit = known();
-      const [lng, lat] = (hit?.location || '').split(',').map(Number);
-      if (hit && Number.isFinite(lat) && Number.isFinite(lng)) {
-        p.coordinates = { lat, lng };
-      } else {
-        p.unverified = true;
+}
+
+export const MAX_HOURS_LOOKUPS = 20;
+
+/** Place details for the final Geoapify stops, to get their opening hours (cached per id; a failure just leaves it unknown). */
+async function fillOpeningHours(itinerary: Record<string, any>, ctx: ToolContext) {
+  let lookups = 0;
+  for (const d of itinerary.days ?? []) {
+    for (const s of d.slots ?? []) {
+      for (const p of s.places ?? []) {
+        const poi = poiFor(p, ctx.allPois());
+        if (!poi || poi.openingHours || !poi.id.startsWith('geoapify:') || lookups >= MAX_HOURS_LOOKUPS) continue;
+        lookups++;
+        try {
+          const detail = await ctx.adapter.getPoiDetails(poi.id);
+          if (detail?.openingHours) poi.openingHours = detail.openingHours;
+          if (detail?.reservation) poi.reservation = detail.reservation;
+        } catch {
+          // unknown hours: no warning
+        }
       }
     }
-    if (record.toolCalls.length) opts.stepTrace?.push(record);
-    return itinerary;
   }
+}
+
+/** Step numbers of the plan check (after the agent's own steps, which stay below 100). */
+const CHECK_STEP = 100;
+const REPAIR_SCHEMA = `{"changes": [
+  {"day": number, "remove": "exact stop name"},
+  {"day": number, "replace": "exact stop name", "with": PLACE},
+  {"day": number, "period": "morning" | "afternoon" | "evening", "add": PLACE}
+]}
+PLACE = {"name": string, "type": "attraction"|"restaurant"|"hotel"|"shopping"|"cafe"|"nightlife"|"leisure", "estimatedCost": number, "duration": number, "aiNote": string}`;
+
+interface RepairChange {
+  day?: number;
+  remove?: string;
+  replace?: string;
+  with?: Record<string, any>;
+  add?: Record<string, any>;
+  period?: string;
+}
+
+/**
+ * Applies the model's patch. A replacement or an addition counts only when a
+ * search this run returned it (its coordinates and id come from that
+ * result, not the model); otherwise the change is skipped. Returns how many
+ * changes were applied.
+ */
+function applyRepair(it: Record<string, any>, changes: RepairChange[], pois: Poi[]): number {
+  let applied = 0;
+  for (const c of Array.isArray(changes) ? changes : []) {
+    const day = (it.days ?? []).find((d: any) => Number(d?.dayNumber) === Number(c?.day));
+    if (!day) continue;
+    const slots: any[] = day.slots ?? (day.slots = []);
+    const find = (name: string) => {
+      for (const s of slots) {
+        const i = (s.places ?? []).findIndex((p: any) => nameMatches(String(p?.name ?? ''), name));
+        if (i >= 0) return { slot: s, i };
+      }
+      return null;
+    };
+    const fromSearch = (pl: Record<string, any> | undefined) => {
+      const poi = pl?.name ? pois.find(p => nameMatches(p.name, String(pl.name))) : undefined;
+      const c2 = poi ? parseLngLat(poi.location) : null;
+      if (!poi || !c2) return null;
+      return {
+        id: `fix-${Math.random().toString(36).slice(2, 8)}`,
+        name: poi.name,
+        type: normalizePlaceType(pl!.type ?? poi.type),
+        coordinates: c2,
+        estimatedCost: Number(pl!.estimatedCost) || 0,
+        duration: Number(pl!.duration) || 60,
+        aiNote: String(pl!.aiNote ?? ''),
+        poiId: poi.id,
+        ...(poi.rating ? { rating: poi.rating } : {}),
+        ...(poi.openingHours ? { openingHours: poi.openingHours } : {}),
+      };
+    };
+    if (c.remove) {
+      const at = find(c.remove);
+      if (at) {
+        at.slot.places.splice(at.i, 1);
+        applied++;
+      }
+    } else if (c.replace) {
+      const at = find(c.replace);
+      const next = fromSearch(c.with);
+      if (at && next) {
+        at.slot.places[at.i] = { ...next, ...(at.slot.places[at.i]?.slotId ? { slotId: at.slot.places[at.i].slotId } : {}) };
+        applied++;
+      }
+    } else if (c.add) {
+      const next = fromSearch(c.add);
+      const period = ['morning', 'afternoon', 'evening'].includes(String(c.period)) ? String(c.period) : 'afternoon';
+      if (next) {
+        let slot = slots.find(s => s.period === period);
+        if (!slot) slots.push((slot = { period, places: [] }));
+        slot.places.push(next);
+        applied++;
+      }
+    }
+  }
+  return applied;
+}
+
+/**
+ * The plan check (plan item 24, with the first / last day rules of item 11
+ * and the opening hours of item 16): re-search stops no search returned,
+ * check every rule, ask the model once for a small patch for what fails,
+ * apply it, check again. Stops that still match no search are removed (a
+ * made-up place never stays in the plan). Each pass is a `validation`
+ * event. With recovery disabled only the annotations happen.
+ */
+async function checkAndRepair(itinerary: Record<string, any>, req: PlanningRequest, opts: RunAgentOptions, ctx: ToolContext): Promise<Record<string, any>> {
+  if (!Array.isArray(itinerary?.days)) return itinerary;
+  const trip = req.logistics ? computeTripWindows(req.logistics, req.days) : undefined;
+  if (trip) {
+    itinerary.dayWindows = trip.windows;
+    itinerary.defaultTimes = trip.defaulted;
+  }
+  if (!isSegmented(req)) await regroundPlaces(itinerary, req, opts, ctx, CHECK_STEP, '(plan check: re-search stops no search returned)');
+
+  // Geoapify's search answers carry no opening hours; its place details do (item 16). Only with dates to check against.
+  if (ctx.mapProvider === 'free' && req.startDate) await fillOpeningHours(itinerary, ctx);
+  const input = { pois: ctx.allPois(), windows: trip?.windows, startDate: req.startDate, budgetCap: req.budget?.max, hotel: req.logistics?.lodging?.coordinates };
+  const check = () => checkPlan(repackTimes(itinerary as any) as any, input);
+  let issues: PlanIssue[] = check();
+  opts.recorder?.validation({ check: 'plan', issues });
+
+  if (issues.length > 0 && !RECOVERY_DISABLED) {
+    const searched = groundingList(ctx.allPois());
+    const ask = [
+      'Fix these problems in the itinerary below with the smallest changes:',
+      ...issues.map(i => `- ${i.detail}`),
+      '',
+      'Places returned by search_places this run (name | type | lat,lng | rating) — use only these for "replace" and "add":',
+      searched || '(none)',
+      '',
+      'Itinerary:',
+      JSON.stringify({ days: (itinerary.days ?? []).map((d: any) => ({ dayNumber: d.dayNumber, slots: (d.slots ?? []).map((s: any) => ({ period: s.period, places: (s.places ?? []).map((p: any) => ({ name: p.name, type: p.type, estimatedCost: p.estimatedCost, duration: p.duration })) })) })) }),
+      '',
+      `Reply with ONLY ${REPAIR_SCHEMA}`,
+    ].join('\n');
+    const label = '(plan check: repair)';
+    let applied = 0;
+    try {
+      const r = await complete(
+        opts,
+        { model: opts.model ?? 'deepseek-chat', messages: [{ role: 'system', content: 'You fix travel itineraries. Reply with JSON only.' }, { role: 'user', content: ask }], response_format: { type: 'json_object' }, temperature: 0.2, max_tokens: 2048 },
+        { step: CHECK_STEP + 1, label, segment: 'repair' },
+      );
+      opts.stepTrace?.push({ step: CHECK_STEP + 1, timestamp: new Date().toISOString(), reasoning: label, toolCalls: [], isFinal: false, segment: 'repair' });
+      const patch = parseJsonObject(r.choices[0]?.message?.content || '');
+      applied = applyRepair(itinerary, patch?.changes, ctx.allPois());
+    } catch (err) {
+      if (err instanceof RunCancelledError) throw err;
+      // A failed repair leaves the plan as it was; the remaining rules below still apply.
+    }
+    // A stop that still matches no search is removed, never kept as a made-up place.
+    let removed = 0;
+    for (const d of itinerary.days ?? []) {
+      for (const s of d.slots ?? []) {
+        const before = (s.places ?? []).length;
+        s.places = (s.places ?? []).filter((p: any) => poiFor(p, ctx.allPois()));
+        removed += before - s.places.length;
+      }
+    }
+    issues = check();
+    opts.recorder?.validation({ check: 'plan_after_repair', changesApplied: applied, unverifiedRemoved: removed, issues });
+  }
+  const timed = repackTimes(itinerary as any) as any;
+  annotateHours(timed, ctx.allPois(), req.startDate);
+  // Keep the annotations; the server re-packs times again when structuring.
+  for (const d of timed.days ?? []) {
+    const orig = (itinerary.days ?? []).find((x: any) => x.dayNumber === d.dayNumber);
+    if (!orig) continue;
+    orig.slots = d.slots.map((s: any) => ({ ...s, places: s.places.map(({ start: _s, end: _e, travelFromPrev: _t, ...p }: any) => p) }));
+  }
+  return itinerary;
+}
+
+/**
+ * Grounding check + re-search: every stop no search returned this run is
+ * searched by name (up to MAX_REGROUND_SEARCHES per call, logged like any
+ * tool call under its own step); a hit takes the real coordinates and poi
+ * id, a miss is marked `unverified`. Used by the long-trip writer and by the
+ * plan check for short trips. Mutates and returns `itinerary`.
+ */
+async function regroundPlaces(
+  itinerary: Record<string, any>,
+  req: PlanningRequest,
+  opts: RunAgentOptions,
+  ctx: ToolContext,
+  stepNo: number,
+  label: string,
+): Promise<Record<string, any>> {
+  const places: any[] = (itinerary.days ?? []).flatMap((d: any) => (d?.slots ?? []).flatMap((s: any) => s?.places ?? []));
+  let searches = 0;
+  const record: AgentStepRecord = { step: stepNo, timestamp: new Date().toISOString(), reasoning: label, toolCalls: [], isFinal: false, segment: 'reground' };
+  const meta: StepMeta = { step: record.step, label: record.reasoning, segment: 'reground' };
+  for (const p of places) {
+    if (!p?.name) continue;
+    const known = () => ctx.allPois().find(poi => nameMatches(poi.name, String(p.name)));
+    const already = known();
+    if (already) {
+      if (!p.poiId) p.poiId = already.id;
+      continue;
+    }
+    if (searches >= MAX_REGROUND_SEARCHES) {
+      p.unverified = true;
+      continue;
+    }
+    searches++;
+    const args = { keywords: String(p.name), region: req.destination, limit: 5 };
+    let result: unknown;
+    try {
+      result = await execTool(opts, ctx, { id: `reground-${stepNo}-${searches}`, name: 'search_places', args }, meta);
+    } catch (err: any) {
+      if (err instanceof RunCancelledError) throw err;
+      result = { error: err?.message ?? String(err) };
+    }
+    const ok = !(result && typeof result === 'object' && 'error' in (result as any));
+    const resultSummary = summariseToolResult('search_places', args, result);
+    opts.trace?.push({ step: record.step, name: 'search_places', args, ok, resultSummary });
+    record.toolCalls.push({ name: 'search_places', args, ok, resultSummary });
+    const hit = known();
+    const [lng, lat] = (hit?.location || '').split(',').map(Number);
+    if (hit && Number.isFinite(lat) && Number.isFinite(lng)) {
+      p.coordinates = { lat, lng };
+      p.poiId = hit.id;
+      delete p.unverified;
+    } else {
+      p.unverified = true;
+    }
+  }
+  if (record.toolCalls.length) opts.stepTrace?.push(record);
+  return itinerary;
 }
 
 /**
@@ -876,6 +1094,10 @@ export function buildUserPrompt(req: PlanningRequest): string {
   if (req.memoryContext) {
     lines.push('', req.memoryContext);
   }
+  if (req.logistics) {
+    lines.push('', 'Arrival, departure and hotel (follow these when placing stops on the first and last day):');
+    for (const l of computeTripWindows(req.logistics, req.days).promptLines) lines.push(`- ${l}`);
+  }
   if (isSegmented(req)) {
     lines.push(
       '',
@@ -913,9 +1135,11 @@ export async function generateItinerary(req: PlanningRequest, opts: RunAgentOpti
   const detach = cancelOnAbort(rec, opts.signal);
   const marks: RunMarks = {};
   try {
-    const itinerary = await generateItineraryCore(req, opts, marks, ctx => {
+    let itinerary = await generateItineraryCore(req, opts, marks, ctx => {
       ctxRef = ctx;
     });
+    // Plan check inside the run (plan item 24): re-search, check the rules, one repair, re-check.
+    if (ctxRef && opts.planCheck !== false) itinerary = await checkAndRepair(itinerary as Record<string, any>, req, opts, ctxRef);
     rec?.final({ finalStep: marks.finalStep ?? null, itinerary });
     void rec?.finish('ok');
     return itinerary;

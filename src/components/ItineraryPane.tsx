@@ -343,6 +343,12 @@ export default function ItineraryPane({
 
       {itinerary.summary && <p className="m-0 text-text-muted text-[13px]">{itinerary.summary}</p>}
 
+      {itinerary.defaultTimes && (
+        <p className="m-0 flex items-start gap-1.5 text-[13px] text-text-muted" data-testid="default-times-note">
+          <Info size={14} className="mt-0.5 shrink-0" />
+          {t('logistics.defaultTimes')}
+        </p>
+      )}
       {itinerary.groundingWarning && (
         <p className="m-0 flex items-start gap-1.5 text-[12px] text-updated-text" data-testid="grounding-warning">
           <Info size={14} className="mt-[1px] shrink-0" />

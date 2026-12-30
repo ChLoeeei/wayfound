@@ -376,6 +376,8 @@ function elementToPoi(el: OverpassElement): Poi | null {
     // destinations regardless of provider.
     rating: undefined,
     photoUrl: undefined,
+    ...(tags.opening_hours ? { openingHours: tags.opening_hours } : {}),
+    ...(tags.reservation === 'required' ? { reservation: 'required' as const } : tags.reservation === 'recommended' ? { reservation: 'recommended' as const } : {}),
   };
 }
 

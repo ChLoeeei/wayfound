@@ -207,7 +207,7 @@
     "viewDetails": "View details",
     "openInAmap": "Open in Amap",
     "openInGoogleMaps": "Open in Google Maps",
-    "hours": "{hours}h",
+    "hours": "Hours: {hours}",
     "free": "Free",
     "types": {
       "attraction": "Attraction",
@@ -226,7 +226,12 @@
     "photoBy": "Photo:",
     "moveToDay": "Move to",
     "enlargePhoto": "Photo of {name}, click to enlarge",
-    "showMore": "Show the whole note"
+    "showMore": "Show the whole note",
+    "hoursClosed": "May be closed that day",
+    "hoursOutside": "May be outside opening hours",
+    "reservation": "Booking needed",
+    "fromScreenshot": "From your screenshot",
+    "fromLink": "From your link"
   },
   "search": {
     "title": "Add a place",
@@ -434,5 +439,55 @@
       "decode": "The image could not be read.",
       "request": "Photo check failed: {error}"
     }
+  },
+  "logistics": {
+    "transport": "Getting there",
+    "transportStatus": {
+      "booked": "Flight booked",
+      "not_booked": "Not booked yet",
+      "no_flight": "No flight (train / car)"
+    },
+    "arrival": "Arrive",
+    "departure": "Leave",
+    "arrivalTime": "Arrival time",
+    "departureTime": "Departure time",
+    "airport": "Airport (optional)",
+    "station": "Station or place (optional)",
+    "international": "International flight",
+    "localTime": "Times are local time at the destination.",
+    "lodging": "Hotel",
+    "lodgingStatus": {
+      "booked": "Booked",
+      "not_booked": "Not booked yet"
+    },
+    "hotelPlaceholder": "Hotel name or address",
+    "find": "Find",
+    "hotelSearchFailed": "Could not search for the hotel.",
+    "noHotel": "Nothing found; try the full name or the address.",
+    "changeHotel": "Change",
+    "checkIn": "Check-in",
+    "checkOut": "Check-out",
+    "lodgingAreaHint": "The plan will suggest an area to stay in.",
+    "defaultTimes": "Planned with default times (day 1 from 10:00, last day until 18:00). Add your flight to re-plan around it."
+  },
+  "flights": {
+    "origin": "Departure city",
+    "search": "Search flights",
+    "failed": "Flight search failed.",
+    "unavailable": "Flight search is not connected to a data source yet. Enter your times once you have booked, or skip this.",
+    "outbound": "Outbound",
+    "return": "Return",
+    "none": "No flights found for this day.",
+    "reason": {
+      "cheapest": "Cheapest",
+      "fastest": "Fastest",
+      "best_time": "Best time"
+    },
+    "direct": "direct",
+    "stops_one": "{count} stop",
+    "stops_other": "{count} stops",
+    "priceAt": "Price as of {time}; may change.",
+    "view": "View",
+    "choose": "Choose"
   }
 }

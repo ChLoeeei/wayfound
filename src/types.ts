@@ -41,6 +41,48 @@ export interface PlanningInput {
   specialNeeds: SpecialNeed[];
   /** Optional clarifications from AI follow-up Q&A */
   clarifications?: Record<string, string>;
+  /** Flights / trains and the hotel (plan items 10–12); optional, kept with this trip only, never in memory. */
+  logistics?: TripLogistics;
+}
+
+/** One end of the trip: how and when the traveller arrives or leaves (local time at the destination). */
+export interface TripLeg {
+  mode: 'flight' | 'train' | 'other';
+  /** "HH:MM", local time at the destination. */
+  time: string;
+  /** Airport / station, as typed. */
+  place?: string;
+  /** Flights: international (longer immigration and airport buffer) or domestic. */
+  international?: boolean;
+  flightNumber?: string;
+}
+
+export interface TripLogistics {
+  /** booked: times below; not_booked: help find a flight (item 12); no_flight: train or car. */
+  transportStatus?: 'booked' | 'not_booked' | 'no_flight';
+  arrival?: TripLeg;
+  departure?: TripLeg;
+  /** Departure city for the flight search when nothing is booked (item 12). */
+  origin?: string;
+  lodgingStatus?: 'booked' | 'not_booked';
+  lodging?: {
+    name: string;
+    address?: string;
+    coordinates?: PlaceCoordinates;
+    /** "HH:MM", default 15:00 / 12:00. */
+    checkIn: string;
+    checkOut: string;
+  };
+}
+
+/** The usable part of a day for planning, minutes after midnight (server/logistics.ts). */
+export interface DayWindow {
+  start: number;
+  end: number;
+  /** full: normal day; light: light stops near the hotel before check-in; dinner: only dinner near the hotel; none: no stops. */
+  mode: 'full' | 'light' | 'dinner' | 'none';
+  /** Minutes after midnight until which the day is "light" (check-in time). */
+  lightUntil?: number;
 }
 
 // -------- AI clarification questions -- PRD §3.1 ------------
@@ -106,6 +148,14 @@ export interface Place {
   locked?: boolean;
   /** Estimated travel from the previous stop of the same day; absent on the first stop. */
   travelFromPrev?: TravelEstimate;
+  /** Opening hours as the map provider gave them (OSM syntax or Amap's text), when it gave any (plan item 16). */
+  openingHours?: string;
+  /** The provider says a booking is required / recommended (shown as a tag on the card). */
+  reservation?: 'required' | 'recommended';
+  /** Opening-hours check on the planned day and time (server/planCheck.ts): closed that day, or the visit runs outside the hours. */
+  hoursWarning?: 'closed' | 'outside_hours';
+  /** Where the user got this stop from (plan Sprint 5): their screenshots or a Xiaohongshu link. */
+  fromUser?: 'screenshot' | 'link';
 }
 
 /** Straight-line estimate between consecutive stops; never a routed, exact figure. */
@@ -144,6 +194,12 @@ export interface Itinerary {
    * destination then decides, as before).
    */
   mapProvider?: 'amap' | 'google' | 'free';
+  /** Flights / trains and hotel this trip was planned around (never shared, see src/lib/shareable.ts). */
+  logistics?: TripLogistics;
+  /** Usable time per day number from the logistics (first / last day); the browser re-packs times within them. */
+  dayWindows?: Record<number, DayWindow>;
+  /** true: no flight or hotel was given and day 1 starts 10:00, the last day ends 18:00 (shown as a note). */
+  defaultTimes?: boolean;
   /**
    * "ids-only": a stored Google trip whose stops keep only Google place ids
    * (Google terms); the server fills names and coordinates back in when it

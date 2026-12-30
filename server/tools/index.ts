@@ -47,6 +47,9 @@ export interface SerializablePoi {
   type: string;
   rating?: number;
   photoUrl?: string;
+  /** Shown to the model so it can plan around closing days (plan item 16). */
+  openingHours?: string;
+  reservation?: 'required' | 'recommended';
 }
 
 function proxyAmapImageUrl(url: string | undefined): string | undefined {
@@ -71,6 +74,8 @@ function poiToSerializable(p: Poi): SerializablePoi | null {
     // No-op for Mapbox POIs (photoUrl is always undefined there) — only
     // rewrites Amap CDN URLs, which lack CORS headers.
     photoUrl: proxyAmapImageUrl(p.photoUrl),
+    ...(p.openingHours ? { openingHours: p.openingHours.slice(0, 160) } : {}),
+    ...(p.reservation ? { reservation: p.reservation } : {}),
   };
 }
 

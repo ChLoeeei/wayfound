@@ -29,6 +29,9 @@ export interface Poi {
   typecode?: string;
   rating?: number;
   photoUrl?: string;
+  /** Opening hours as the provider gave them: OSM syntax (Geoapify / Overpass) or Amap's Chinese text (plan item 16). */
+  openingHours?: string;
+  reservation?: 'required' | 'recommended';
 }
 
 export interface PoiSearchResult {
