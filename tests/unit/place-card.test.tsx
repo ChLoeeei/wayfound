@@ -12,6 +12,7 @@ const samplePlace: Place = {
   type: 'attraction',
   coordinates: { lat: 34.967, lng: 135.772 },
   rating: 4.8,
+  ratingSource: 'amap',
   estimatedCost: 0,
   duration: 120,
   imageUrl: 'https://example.com/img.jpg',
@@ -42,9 +43,20 @@ describe('PlaceCard', () => {
       </Wrap>,
     );
     expect(screen.getByText('Fushimi Inari')).toBeInTheDocument();
-    expect(screen.getByText('4.8')).toBeInTheDocument();
+    expect(screen.getByTestId('place-rating-p1')).toHaveTextContent('4.8');
+    expect(screen.getByTestId('place-rating-p1')).toHaveTextContent('Amap');
     // Type, cost and duration share one "a · b · c" line.
     expect(screen.getByText(/Attraction/)).toBeInTheDocument();
+  });
+
+  it('hides a rating no map service returned', () => {
+    const { ratingSource: _s, ...modelRated } = samplePlace;
+    render(
+      <Wrap>
+        <PlaceCard {...baseProps} place={modelRated} />
+      </Wrap>,
+    );
+    expect(screen.queryByTestId('place-rating-p1')).toBeNull();
   });
 
   it('shows the running index +1', () => {

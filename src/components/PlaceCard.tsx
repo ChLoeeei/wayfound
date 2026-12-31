@@ -267,10 +267,11 @@ export default function PlaceCard({
                 {t('itinerary.approx', { time: `${place.start}–${place.end}` })}
               </span>
             )}
-            {place.rating != null && (
-              <span className="inline-flex items-center gap-1 text-accent font-medium">
+            {place.rating != null && place.ratingSource && (
+              <span className="inline-flex items-center gap-1 text-accent font-medium" data-testid={`place-rating-${place.id}`} title={t(`place.ratingFrom.${place.ratingSource}`)}>
                 <Star size={11} className="fill-current" />
                 {place.rating}
+                <span className="text-text-muted font-normal text-[11px]">{t(`place.ratingFrom.${place.ratingSource}`)}</span>
               </span>
             )}
             <span>{meta.join(' · ')}</span>

@@ -27,6 +27,7 @@ const PLACE_FIELDS = [
   'type',
   'coordinates',
   'rating',
+  'ratingSource',
   'estimatedCost',
   'duration',
   'imageUrl',

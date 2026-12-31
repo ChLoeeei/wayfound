@@ -134,7 +134,9 @@ export interface Place {
   name: string;
   type: PlaceType;
   coordinates: PlaceCoordinates;
+  /** Shown only with `ratingSource`: the map service that returned it (never a model-written number). */
   rating?: number;
+  ratingSource?: 'amap' | 'google' | 'free';
   /** RMB per person */
   estimatedCost: number;
   /** suggested stay, minutes */

@@ -14,6 +14,7 @@ interface SearchResult {
   lng: number;
   type: string;
   rating?: number;
+  ratingSource?: Place['ratingSource'];
   photoUrl?: string;
 }
 
@@ -85,7 +86,7 @@ export default function PlaceSearchModal({
       name: r.name,
       type: inferPlaceType(r.type),
       coordinates: { lat: r.lat, lng: r.lng },
-      rating: r.rating,
+      ...(r.rating != null && r.ratingSource ? { rating: r.rating, ratingSource: r.ratingSource } : {}),
       estimatedCost: 0,
       duration: 90,
       imageUrl: r.photoUrl,

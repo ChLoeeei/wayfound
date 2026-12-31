@@ -282,7 +282,7 @@ async function startServer() {
             lat: c.lat,
             lng: c.lng,
             type: p.type,
-            rating: p.rating,
+            ...(p.rating != null ? { rating: p.rating, ratingSource: provider } : {}),
             photoUrl: proxyAmapImageUrl(p.photoUrl),
           };
         })

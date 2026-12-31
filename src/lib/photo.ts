@@ -84,7 +84,7 @@ export function placeFromCandidate(c: PhotoCandidate, typeHint?: string): Place 
     name: c.name,
     type: inferPlaceType(c.type, typeHint && ['attraction', 'restaurant', 'hotel', 'shopping', 'cafe', 'nightlife', 'leisure'].includes(typeHint) ? (typeHint as Place['type']) : 'attraction'),
     coordinates: { lat: c.lat, lng: c.lng },
-    ...(c.rating != null ? { rating: c.rating } : {}),
+    ...(c.rating != null && c.ratingSource ? { rating: c.rating, ratingSource: c.ratingSource } : {}),
     estimatedCost: 0,
     duration: 90,
     ...(c.photoUrl ? { imageUrl: c.photoUrl } : {}),

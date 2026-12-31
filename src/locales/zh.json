@@ -193,6 +193,7 @@
     "evening": "晚上"
   },
   "place": {
+    "ratingFrom": {"amap": "高德", "google": "Google", "free": "地图"},
     "drag": "拖动",
     "delete": "删除",
     "expand": "展开",

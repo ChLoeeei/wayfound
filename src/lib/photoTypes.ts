@@ -7,6 +7,7 @@ export interface PhotoCandidate {
   lng: number;
   type: string;
   rating?: number;
+  ratingSource?: 'amap' | 'google' | 'free';
   photoUrl?: string;
   exact: boolean;
 }

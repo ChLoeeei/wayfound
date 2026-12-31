@@ -22,9 +22,9 @@ describe('photo client helpers', () => {
     expect(inferPlaceType('餐饮服务;中餐厅')).toBe('restaurant');
     expect(inferPlaceType('catering.cafe')).toBe('cafe');
     expect(inferPlaceType('tourism.sights', 'leisure')).toBe('leisure');
-    const c: PhotoCandidate = { id: 'geoapify:abc', name: 'Kinkaku-ji', address: 'Kyoto', lat: 35.04, lng: 135.73, type: 'tourism.sights', rating: 4.7, exact: true };
+    const c: PhotoCandidate = { id: 'geoapify:abc', name: 'Kinkaku-ji', address: 'Kyoto', lat: 35.04, lng: 135.73, type: 'tourism.sights', rating: 4.7, ratingSource: 'amap', exact: true };
     const p = placeFromCandidate(c, 'attraction');
-    expect(p).toMatchObject({ name: 'Kinkaku-ji', type: 'attraction', coordinates: { lat: 35.04, lng: 135.73 }, rating: 4.7, poiId: 'geoapify:abc', estimatedCost: 0, duration: 90 });
+    expect(p).toMatchObject({ name: 'Kinkaku-ji', type: 'attraction', coordinates: { lat: 35.04, lng: 135.73 }, rating: 4.7, ratingSource: 'amap', poiId: 'geoapify:abc', estimatedCost: 0, duration: 90 });
     expect(p.id).toMatch(/^photo-/);
     expect(p.unverified).toBeUndefined();
   });

@@ -220,7 +220,7 @@ function applyModelSlots(req: ReplanRequest, targets: EditTarget[], answer: unkn
       name: poi?.name ?? name,
       type,
       coordinates: { lat: Number.isFinite(lat) ? lat : 0, lng: Number.isFinite(lng) ? lng : 0 },
-      ...(poi?.rating != null ? { rating: poi.rating } : {}),
+      ...(poi?.rating != null ? { rating: poi.rating, ratingSource: ctx.mapProvider } : {}),
       estimatedCost: Math.max(0, Number(raw?.estimatedCost) || 0),
       duration: Math.max(15, Number(raw?.duration) || 90),
       ...(raw?.aiNote ? { aiNote: String(raw.aiNote).slice(0, 400) } : {}),

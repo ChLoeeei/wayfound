@@ -193,6 +193,7 @@ export interface PhotoCandidate {
   lng: number;
   type: string;
   rating?: number;
+  ratingSource?: MapProviderId;
   photoUrl?: string;
   /** True when the search result's name and the model's name contain each other. */
   exact: boolean;
@@ -269,7 +270,7 @@ export async function identifyPhoto(client: OpenAI, dataUrl: string, destination
       }
     }
   }
-  const candidates = rankCandidates(ctx.allPois(), seen.name, [seen.nameEn]);
+  const candidates = rankCandidates(ctx.allPois(), seen.name, [seen.nameEn]).map(c => (c.rating != null ? { ...c, ratingSource: ctx.mapProvider } : c));
   const confident = seen.confidence >= CONFIDENCE_AUTO && candidates.length > 0 && candidates[0].exact;
   return { identified: seen, candidates, confident, ...(searchedIn ? { searchedIn } : {}) };
 }

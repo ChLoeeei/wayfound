@@ -108,7 +108,6 @@ const ITINERARY_SCHEMA_HINT = `Return JSON in EXACTLY this shape:
               "name": string,
               "type": "attraction" | "restaurant" | "hotel" | "shopping" | "cafe" | "nightlife" | "leisure",
               "coordinates": { "lat": number, "lng": number },
-              "rating": number,
               "estimatedCost": number, // RMB per person
               "duration": number,      // minutes
               "imageUrl": string,      // copy the POI's photoUrl from search_places/get_poi_details verbatim; "" if it had none. Never invent a URL.
@@ -897,7 +896,6 @@ function applyRepair(it: Record<string, any>, changes: RepairChange[], pois: Poi
         duration: Number(pl!.duration) || 60,
         aiNote: String(pl!.aiNote ?? ''),
         poiId: poi.id,
-        ...(poi.rating ? { rating: poi.rating } : {}),
         ...(poi.openingHours ? { openingHours: poi.openingHours } : {}),
       };
     };
@@ -1068,6 +1066,34 @@ async function regroundPlaces(
 }
 
 /**
+ * Ratings come only from a map service (plan follow-up A): a stop keeps a
+ * rating when the search result it matches (by poi id, else by name)
+ * carried one, tagged with that provider; anything the model wrote is
+ * dropped. Amap returns ratings; Geoapify / OSM do not, and Google's would
+ * be the Enterprise tier, so international stops normally show none.
+ * Mutates and returns `itinerary`.
+ */
+export function groundRatings<T>(itinerary: T, pois: Array<{ id: string; name: string; rating?: number }>, provider: 'amap' | 'google' | 'free'): T {
+  for (const day of (itinerary as any)?.days ?? []) {
+    for (const slot of day?.slots ?? []) {
+      for (const place of slot?.places ?? []) {
+        if (!place || typeof place !== 'object') continue;
+        const poi = (place.poiId && pois.find(p => p.id === place.poiId)) || pois.find(p => nameMatches(p.name, String(place.name ?? '')));
+        const r = Number(poi?.rating);
+        if (poi && Number.isFinite(r) && r > 0) {
+          place.rating = r;
+          place.ratingSource = provider;
+        } else {
+          delete place.rating;
+          delete place.ratingSource;
+        }
+      }
+    }
+  }
+  return itinerary;
+}
+
+/**
  * Keeps a place's `imageUrl` only if it is a photoUrl a tool actually
  * returned this run; anything else is model-invented (confirmed live: a
  * Sensō-ji card got an unrelated Unsplash portrait) and is blanked so the
@@ -1170,6 +1196,7 @@ export async function generateItinerary(req: PlanningRequest, opts: RunAgentOpti
     // Plan check inside the run (plan item 24): re-search, check the rules, one repair, re-check.
     if (ctxRef && opts.planCheck !== false) itinerary = await checkAndRepair(itinerary as Record<string, any>, req, opts, ctxRef);
     if (req.userCandidates?.length) markFromUser(itinerary, req.userCandidates);
+    if (ctxRef) groundRatings(itinerary, (ctxRef as ToolContext).allPois(), (ctxRef as ToolContext).mapProvider);
     rec?.final({ finalStep: marks.finalStep ?? null, itinerary });
     void rec?.finish('ok');
     return itinerary;

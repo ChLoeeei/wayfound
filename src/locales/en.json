@@ -193,6 +193,7 @@
     "evening": "Evening"
   },
   "place": {
+    "ratingFrom": {"amap": "Amap", "google": "Google", "free": "Map"},
     "drag": "Drag",
     "delete": "Delete",
     "expand": "Expand",
