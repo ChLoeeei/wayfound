@@ -159,8 +159,6 @@
     "addPlace": "添加地点",
     "more": "更多操作",
     "aiCheck": "AI 检查行程",
-    "issuesFound_one": "AI 发现 {count} 个问题",
-    "issuesFound_other": "AI 发现 {count} 个问题",
     "unverified": "未核实",
     "unverifiedHint": "这个地点没有匹配到地图搜索结果，坐标只是估计值。",
     "groundingWarning": "部分内容由通用知识生成，出行前请核实地址和开放时间。",
@@ -193,7 +191,11 @@
     "evening": "晚上"
   },
   "place": {
-    "ratingFrom": {"amap": "高德", "google": "Google", "free": "地图"},
+    "ratingFrom": {
+      "amap": "高德",
+      "google": "Google",
+      "free": "地图"
+    },
     "drag": "拖动",
     "delete": "删除",
     "expand": "展开",
@@ -575,5 +577,23 @@
     "consent": "允许用这次行程帮助改进 Wayfound（会去掉账号信息）",
     "submit": "提交",
     "failed": "评分没保存成功。"
+  },
+  "check": {
+    "title": "规则检查",
+    "none": "规则检查没有发现问题。",
+    "aiTitle": "AI 建议",
+    "aiNone": "AI 没有其他建议。",
+    "aiFailed": "AI 建议暂时不可用。",
+    "overpacked": "这天有 {count} 站，可能太满（建议不超过 {max} 站）",
+    "over_budget": "这天人均约 ¥{total}，超过预算 ¥{cap}",
+    "long_travel": "从「{from}」过来约 {minutes} 分钟，路上时间较长",
+    "repeated": "和第 {seenOn} 天的地点重复",
+    "day_window_late": "结束时间晚于这天该出发的时间 {end}",
+    "day_window_none": "这天来不及安排地点",
+    "day_window_dinner": "这天傍晚才到，只适合安排一顿晚饭",
+    "far_from_hotel": "入住前离酒店约 {km} 公里，有点远",
+    "hotel_not_given": "不是你填写的酒店",
+    "dayLabel": "第 {n} 天",
+    "itemPrefix": "{where}："
   }
 }

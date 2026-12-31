@@ -1,6 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
 import FloatingMenu from './FloatingMenu';
-import { Star, ExternalLink, Trash2, GripVertical, Lock, LockOpen, RefreshCw, MoreHorizontal } from 'lucide-react';
+import { AlertTriangle, Star, ExternalLink, Trash2, GripVertical, Lock, LockOpen, RefreshCw, MoreHorizontal } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { Itinerary, Place, SlotPeriod } from '../types';
@@ -34,6 +34,8 @@ interface PlaceCardProps {
   changed?: boolean;
   /** Disable replace while another edit is running. */
   editBusy?: boolean;
+  /** Plan-check problems still on this stop after the repair rounds, already in the UI language (follow-up C). */
+  checkNotes?: string[];
   /** The trip's map provider and destination: which map the "Open in …" link goes to (plan item 44). */
   trip?: Pick<Itinerary, 'mapProvider' | 'destination'>;
 }
@@ -70,6 +72,7 @@ export default function PlaceCard({
   onReplace,
   changed,
   editBusy,
+  checkNotes = [],
   trip,
 }: PlaceCardProps) {
   const mapLink = placeMapLink(place, trip ?? { destination: '' });
@@ -310,6 +313,17 @@ export default function PlaceCard({
                 </span>
               )}
             </div>
+          )}
+
+          {checkNotes.length > 0 && (
+            <ul className="m-0 p-0 list-none flex flex-col gap-0.5" data-testid={`place-check-${place.id}`}>
+              {checkNotes.map((n, i) => (
+                <li key={i} className="flex items-start gap-1 text-[12px] text-updated-text">
+                  <AlertTriangle size={12} className="mt-[2px] shrink-0" />
+                  {n}
+                </li>
+              ))}
+            </ul>
           )}
 
           {place.aiNote && !expanded && (

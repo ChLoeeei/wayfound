@@ -159,8 +159,6 @@
     "addPlace": "Add place",
     "more": "More actions",
     "aiCheck": "AI check itinerary",
-    "issuesFound_one": "AI found {count} issue",
-    "issuesFound_other": "AI found {count} issues",
     "unverified": "Unverified",
     "unverifiedHint": "This place did not match a map search result; coordinates are approximate.",
     "groundingWarning": "Some details were generated from general knowledge. Please verify addresses and hours before traveling.",
@@ -193,7 +191,11 @@
     "evening": "Evening"
   },
   "place": {
-    "ratingFrom": {"amap": "Amap", "google": "Google", "free": "Map"},
+    "ratingFrom": {
+      "amap": "Amap",
+      "google": "Google",
+      "free": "Map"
+    },
     "drag": "Drag",
     "delete": "Delete",
     "expand": "Expand",
@@ -575,5 +577,23 @@
     "consent": "Allow this trip to help improve Wayfound (account details removed)",
     "submit": "Send",
     "failed": "Couldn't save the rating."
+  },
+  "check": {
+    "title": "Rule check",
+    "none": "The rule check found no problems.",
+    "aiTitle": "AI suggestions",
+    "aiNone": "No further AI suggestions.",
+    "aiFailed": "AI suggestions are unavailable right now.",
+    "overpacked": "{count} stops this day, likely too many (at most {max} suggested)",
+    "over_budget": "About ¥{total} per person this day, over the ¥{cap} budget",
+    "long_travel": "About {minutes} min from “{from}”, a long way",
+    "repeated": "Repeats a place from day {seenOn}",
+    "day_window_late": "Ends after {end}, when you need to leave",
+    "day_window_none": "No time for stops this day",
+    "day_window_dinner": "Arriving in the evening: only dinner fits this day",
+    "far_from_hotel": "About {km} km from the hotel before check-in",
+    "hotel_not_given": "Not the hotel you gave",
+    "dayLabel": "Day {n}",
+    "itemPrefix": "{where}: "
   }
 }

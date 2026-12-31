@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ShieldAlert, Loader2, RefreshCw, Plus, Info, Check, AlertTriangle, BookOpen, Search, Undo2, Footprints, TrainFront, Car } from 'lucide-react';
 import {
   DndContext,
@@ -26,6 +26,7 @@ import {
   isWithinDailyBudget,
 } from '../lib/itineraryOps';
 import PlaceCard from './PlaceCard';
+import { issueTextKey, pageIssues, type PlanIssue } from '../lib/planCheck';
 import { useT } from '../i18n';
 import { useFeatures } from '../lib/appConfig';
 
@@ -142,6 +143,13 @@ export default function ItineraryPane({
   const editable = !readOnly && !allDays;
   const [verifying, setVerifying] = useState(false);
   const [issues, setIssues] = useState<VerifyIssue[]>([]);
+  // "AI check" (follow-up C): the rule check's result at the time of the click, then the AI's suggestions.
+  const [checkRun, setCheckRun] = useState<{ rules: PlanIssue[]; ai: 'pending' | 'done' | 'failed' } | null>(null);
+  // Problems the repair rounds left, recomputed on every edit (same rules as the server's plan check).
+  const checks = useMemo(() => pageIssues(itinerary, budgetCap), [itinerary, budgetCap]);
+  const issueText = (i: PlanIssue) => t(issueTextKey(i), i.params ?? {});
+  const notesFor = (placeId: string) => checks.filter(i => i.placeId === placeId).map(issueText);
+  const dayNotes = (n: number) => checks.filter(i => i.day === n && !i.placeId && i.kind !== 'over_budget');
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
 
   // The whole card is the drag source (PlaceCard): mouse after 6 px, touch after a 250 ms press
@@ -203,6 +211,8 @@ export default function ItineraryPane({
   const verifyItinerary = async () => {
     setVerifying(true);
     setIssues([]);
+    setCheckRun({ rules: checks, ai: 'pending' });
+    let ok = false;
     try {
       const res = await fetch(`${process.env.API_BASE_URL}/api/verify-itinerary`, {
         method: 'POST',
@@ -210,11 +220,14 @@ export default function ItineraryPane({
         body: JSON.stringify({ itinerary }),
       });
       const data = await res.json();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setIssues(Array.isArray(data) ? data : []);
+      ok = true;
     } catch (e) {
       console.error(e);
     } finally {
       setVerifying(false);
+      setCheckRun(prev => (prev ? { ...prev, ai: ok ? 'done' : 'failed' } : prev));
     }
   };
 
@@ -310,6 +323,9 @@ export default function ItineraryPane({
                 }`}
               >
                 {t('itinerary.day', { n: d.dayNumber })}
+                {checks.some(i => i.day === d.dayNumber && i.kind !== 'over_budget') && (
+                  <span className="inline-block w-1.5 h-1.5 ml-1.5 mb-0.5 rounded-full bg-updated align-middle" aria-label={t('check.title')} data-testid={`day-tab-check-${d.dayNumber}`} />
+                )}
               </button>
             );
           })}
@@ -368,20 +384,45 @@ export default function ItineraryPane({
         </p>
       )}
 
-      {issues.length > 0 && (
-        <div className="p-3.5 border border-delete-line bg-delete-tint rounded-xl" data-testid="ai-issues">
-          <h4 className="m-0 mb-2 flex items-center gap-2 text-delete font-medium">
-            <ShieldAlert size={16} />
-            {t('itinerary.issuesFound', { count: issues.length })}
-          </h4>
-          <ul className="m-0 p-0 list-none flex flex-col gap-2">
-            {issues.map((iss, i) => (
-              <li key={i} className="text-sm">
-                <div className="font-semibold text-text-main">{iss.message}</div>
-                <div className="text-text-muted mt-0.5">{iss.suggestion}</div>
-              </li>
-            ))}
-          </ul>
+      {checkRun && (
+        <div className="p-3.5 border border-border rounded-xl flex flex-col gap-3" data-testid="ai-issues">
+          <div data-testid="rule-check">
+            <h4 className="m-0 mb-1.5 flex items-center gap-2 text-text-main font-medium text-sm">
+              <ShieldAlert size={15} />
+              {t('check.title')}
+            </h4>
+            {checkRun.rules.length === 0 ? (
+              <p className="m-0 text-[13px] text-text-muted">{t('check.none')}</p>
+            ) : (
+              <ul className="m-0 p-0 list-none flex flex-col gap-1">
+                {checkRun.rules.map((iss, i) => (
+                  <li key={i} className="text-[13px] text-text-main">
+                    <span className="text-text-muted">{t('check.itemPrefix', { where: `${t('check.dayLabel', { n: iss.day })}${iss.place ? ` · ${iss.place}` : ''}` })}</span>
+                    {issueText(iss)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div data-testid="ai-suggestions">
+            <h4 className="m-0 mb-1.5 text-text-main font-medium text-sm">{t('check.aiTitle')}</h4>
+            {checkRun.ai === 'pending' ? (
+              <Loader2 size={14} className="animate-spin text-text-muted" />
+            ) : checkRun.ai === 'failed' ? (
+              <p className="m-0 text-[13px] text-text-muted">{t('check.aiFailed')}</p>
+            ) : issues.length === 0 ? (
+              <p className="m-0 text-[13px] text-text-muted">{t('check.aiNone')}</p>
+            ) : (
+              <ul className="m-0 p-0 list-none flex flex-col gap-2">
+                {issues.map((iss, i) => (
+                  <li key={i} className="text-[13px]">
+                    <div className="font-medium text-text-main">{iss.message}</div>
+                    <div className="text-text-muted mt-0.5">{iss.suggestion}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       )}
 
@@ -398,6 +439,16 @@ export default function ItineraryPane({
             return (
               <section key={d.dayNumber} className="flex flex-col gap-4" data-testid={`day-${d.dayNumber}`}>
                 {allDays && <h2 className="m-0 font-display text-lg font-semibold">{dayTitle(d)}</h2>}
+                {dayNotes(d.dayNumber).length > 0 && (
+                  <ul className="m-0 p-0 list-none flex flex-col gap-0.5" data-testid={`day-check-${d.dayNumber}`}>
+                    {dayNotes(d.dayNumber).map((iss, i) => (
+                      <li key={i} className="flex items-start gap-1.5 text-[13px] text-updated-text">
+                        <AlertTriangle size={14} className="mt-[2px] shrink-0" />
+                        {issueText(iss)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {orderedSlots(d).map(slot => (
                   <div key={slot.period} className="flex flex-col gap-2">
                     <div className="flex items-baseline justify-between">
@@ -437,6 +488,7 @@ export default function ItineraryPane({
                               onReplace={editable && onReplace ? () => onReplace(place, d.dayNumber, slot.period) : undefined}
                               changed={changedPlaceIds.includes(place.id)}
                               editBusy={editBusy}
+                              checkNotes={notesFor(place.id)}
                             />
                           </React.Fragment>
                         );

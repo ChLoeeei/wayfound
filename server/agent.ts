@@ -6,6 +6,7 @@ import type { MapProviderId } from './maps';
 import type { TripLogistics } from '../src/types';
 import { computeTripWindows } from './logistics';
 import { candidatesAsPois, markFromUser, userCandidatesBlock, type UserCandidate } from './xhs';
+import { nameMatches } from '../src/lib/nameMatch';
 import { annotateHours, checkPlan, dayDate, isGivenHotel, poiFor, removeUngivenHotels, type PlanIssue } from './planCheck';
 import { repackTimes } from '../src/lib/schedule';
 import { normalizePlaceType } from '../src/lib/placeTypes';
@@ -681,12 +682,7 @@ export class SegmentedGenerationError extends Error {
   }
 }
 
-/** Same matching rule as the eval's hallucination scorer: case-insensitive substring either way. */
-export function nameMatches(a: string, b: string): boolean {
-  const x = a.trim().toLowerCase();
-  const y = b.trim().toLowerCase();
-  return !!x && !!y && (x.includes(y) || y.includes(x));
-}
+export { nameMatches };
 
 /** Max re-searches for ungrounded places per run (bounds Geoapify/Amap cost). */
 export const MAX_REGROUND_SEARCHES = 8;
