@@ -301,7 +301,7 @@ export default function PlanningForm({ loading, onSubmit, memory = emptyMemory()
         )}
       </div>
 
-      {/* Places from Xiaohongshu screenshots or a note link (plan Sprint 5) */}
+      {/* Places from screenshots (any app) or a Xiaohongshu note link (plan Sprint 5) */}
       <XhsImport destination={destination} onChange={setUserCandidates} />
 
       {/* Transport and hotel (plan item 10) */}

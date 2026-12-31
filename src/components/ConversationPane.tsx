@@ -29,7 +29,7 @@ interface ConversationPaneProps {
   onSendMessage?: (text: string) => void;
   /** True while an edit is being parsed or replanned. */
   editBusy?: boolean;
-  /** Xiaohongshu screenshots (camera button, up to 9) and links pasted in the box (plan Sprint 5). */
+  /** Screenshots from any app (camera button, up to 9) and links pasted in the box (plan Sprint 5). */
   xhs?: XhsState | null;
   onXhsFiles?: (files: File[]) => void;
   onXhsLink?: (url: string) => void;

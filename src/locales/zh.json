@@ -227,7 +227,7 @@
     "hoursOutside": "可能不在营业时间",
     "reservation": "需预约",
     "fromScreenshot": "来自你的截图",
-    "fromLink": "来自你的链接",
+    "fromLink": "来自你的小红书",
     "openingHours": "营业时间：{hours}"
   },
   "search": {
@@ -485,13 +485,14 @@
     "choose": "选这个"
   },
   "xhs": {
-    "importTitle": "从小红书导入",
+    "importTitle": "从截图或链接导入",
+    "importHint": "支持小红书、脆、Instagram 等截图；链接目前只支持小红书。",
     "chooseScreenshots": "选截图（最多 {max} 张）",
     "linkPlaceholder": "粘贴小红书笔记链接",
     "read": "读取",
     "needDestination": "先填目的地。",
     "fromScreenshots": "来自你的截图",
-    "fromLink": "来自你的小红书链接",
+    "fromLink": "来自你的小红书",
     "readingScreenshots_one": "正在读 {count} 张截图…",
     "readingScreenshots_other": "正在读 {count} 张截图…",
     "readingLink": "正在读这篇笔记…",

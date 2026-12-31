@@ -183,7 +183,7 @@ describe('hand-over to the planner', () => {
       { destination: 'Tokyo', days: 1, people: 1, preferences: [], userCandidates: [{ name: 'Ichiran Shibuya', poiId: 'g:1', lat: 35.66, lng: 139.7, hints: ['排队久'], source: 'screenshot' }] },
       { client, mapProvider: 'free' },
     );
-    expect(requests[0].messages[1].content).toMatch(/Places the traveller collected from Xiaohongshu/);
+    expect(requests[0].messages[1].content).toMatch(/Places the traveller collected from screenshots or a note link/);
     expect(requests).toHaveLength(1); // nothing to repair, no re-search
     expect(it.days[0].slots[0].places[0]).toMatchObject({ name: 'Ichiran Shibuya', fromUser: 'screenshot', poiId: 'g:1', coordinates: { lat: 35.66, lng: 139.7 } });
   });

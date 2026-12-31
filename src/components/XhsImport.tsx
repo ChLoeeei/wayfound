@@ -49,6 +49,7 @@ export default function XhsImport({ destination, onChange }: Props) {
       <span className="text-[13px] text-text-muted">
         {t('xhs.importTitle')} <span className="text-text-muted/70">{t('form.optional')}</span>
       </span>
+      <p className="m-0 -mt-1 text-[12px] text-text-muted" data-testid="xhs-import-hint">{t('xhs.importHint')}</p>
       <div className="flex flex-wrap gap-2">
         <input
           ref={fileRef}

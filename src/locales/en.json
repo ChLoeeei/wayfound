@@ -227,7 +227,7 @@
     "hoursOutside": "May be outside opening hours",
     "reservation": "Booking needed",
     "fromScreenshot": "From your screenshot",
-    "fromLink": "From your link",
+    "fromLink": "From your Xiaohongshu",
     "openingHours": "Hours: {hours}"
   },
   "search": {
@@ -485,13 +485,14 @@
     "choose": "Choose"
   },
   "xhs": {
-    "importTitle": "From Xiaohongshu",
+    "importTitle": "Import from screenshots or a link",
+    "importHint": "Screenshots from Xiaohongshu, Threads, Instagram and others; links from Xiaohongshu only for now.",
     "chooseScreenshots": "Screenshots (up to {max})",
     "linkPlaceholder": "Paste a Xiaohongshu note link",
     "read": "Read",
     "needDestination": "Enter the destination first.",
     "fromScreenshots": "From your screenshots",
-    "fromLink": "From your Xiaohongshu link",
+    "fromLink": "From your Xiaohongshu",
     "readingScreenshots_one": "Reading {count} screenshot…",
     "readingScreenshots_other": "Reading {count} screenshots…",
     "readingLink": "Reading the note…",
