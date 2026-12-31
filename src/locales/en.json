@@ -458,6 +458,8 @@
     "checkIn": "Check-in",
     "checkOut": "Check-out",
     "lodgingAreaHint": "The plan will suggest an area to stay in.",
+    "defaultTimesNothing": "Planned with default times. Add your flight and hotel to re-plan around them.",
+    "stayArea": "Where to stay: {text}",
     "defaultTimes": "Planned with default times (day 1 from 10:00, last day until 18:00). Add your flight to re-plan around it."
   },
   "flights": {

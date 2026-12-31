@@ -458,6 +458,8 @@
     "checkIn": "入住",
     "checkOut": "退房",
     "lodgingAreaHint": "行程里会建议住在哪个区域。",
+    "defaultTimesNothing": "按默认时间安排，填写航班和住宿后可以重排。",
+    "stayArea": "住宿建议：{text}",
     "defaultTimes": "按默认时间安排（第 1 天 10:00 开始，最后一天 18:00 结束），填写航班后可以重排。"
   },
   "flights": {

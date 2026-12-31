@@ -15,6 +15,7 @@ import en from '../src/locales/en.json';
 import zh from '../src/locales/zh.json';
 import { estimateTravel } from './structure';
 import type { EditTarget } from './editParse';
+import { isUngivenHotel } from './planCheck';
 
 export const MAX_TRAVEL_MINUTES = 60;
 
@@ -123,12 +124,16 @@ export function validateReplan(before: Itinerary, after: Itinerary, targets: Edi
   });
   if (removedOutsideTargets.length) issues.push(`removed stop(s) outside the targets: ${removedOutsideTargets.map(([, p]) => p.name).join(', ')}`);
 
+  // Hotel rule (follow-up B): a trip planned with logistics gets no hotel the traveller did not give.
+  const lodging = before.logistics ? (before.logistics.lodging?.name ? { name: before.logistics.lodging.name } : null) : undefined;
+
   // New stops: grounded, allowed, reachable; day within budget.
   for (const d of after.days.filter(d => targetDays.has(d.dayNumber))) {
     const ordered = [...d.slots].sort((a, b) => PERIOD_ORDER.indexOf(a.period) - PERIOD_ORDER.indexOf(b.period)).flatMap(s => s.places);
     ordered.forEach((p, i) => {
       if (!changedPlaceIds.includes(p.id)) return;
       if (!p.poiId || !ctx.poiIds.includes(p.poiId)) issues.push(`"${p.name}" does not carry the id of a search_places result from this replanning (poiId missing or unknown)`);
+      if (isUngivenHotel(p, lodging)) issues.push(lodging ? `"${p.name}" is a hotel other than the traveller's (${lodging.name})` : `"${p.name}" is a hotel, but the traveller has not given one; add no hotel`);
       const hit = violatesAvoid(p, ctx.avoid);
       if (hit) issues.push(`"${p.name}" goes against the user's avoid preference "${hit}"`);
       for (const nb of [ordered[i - 1], ordered[i + 1]]) {

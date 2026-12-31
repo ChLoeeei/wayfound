@@ -108,6 +108,12 @@ function DroppableSlot({ dayNumber, period, placeIds, children }: DroppableSlotP
  * between periods of the shown day; moving a stop to another day goes
  * through the card's expand menu (slot picker) or the search modal.
  */
+/** Neither a flight / train time nor a hotel (booked or "not booked yet") was filled in. */
+export function nothingGiven(it: Pick<Itinerary, 'logistics'>): boolean {
+  const l = it.logistics;
+  return !l?.arrival && !l?.departure && !l?.lodging && !l?.lodgingStatus;
+}
+
 export default function ItineraryPane({
   itinerary,
   activeDay,
@@ -341,12 +347,18 @@ export default function ItineraryPane({
         {!allDays && headerActions}
       </div>
 
+      {itinerary.stayArea && (
+        <p className="m-0 text-[13px] text-text-main" data-testid="stay-area">
+          {t('logistics.stayArea', { text: itinerary.stayArea })}
+        </p>
+      )}
+
       {itinerary.summary && <p className="m-0 text-text-muted text-[13px]">{itinerary.summary}</p>}
 
       {itinerary.defaultTimes && (
         <p className="m-0 flex items-start gap-1.5 text-[13px] text-text-muted" data-testid="default-times-note">
           <Info size={14} className="mt-0.5 shrink-0" />
-          {t('logistics.defaultTimes')}
+          {t(nothingGiven(itinerary) ? 'logistics.defaultTimesNothing' : 'logistics.defaultTimes')}
         </p>
       )}
       {itinerary.groundingWarning && (

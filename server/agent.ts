@@ -6,7 +6,7 @@ import type { MapProviderId } from './maps';
 import type { TripLogistics } from '../src/types';
 import { computeTripWindows } from './logistics';
 import { candidatesAsPois, markFromUser, userCandidatesBlock, type UserCandidate } from './xhs';
-import { annotateHours, checkPlan, dayDate, poiFor, type PlanIssue } from './planCheck';
+import { annotateHours, checkPlan, dayDate, isGivenHotel, poiFor, removeUngivenHotels, type PlanIssue } from './planCheck';
 import { repackTimes } from '../src/lib/schedule';
 import { normalizePlaceType } from '../src/lib/placeTypes';
 import type { Poi } from './tools/provider';
@@ -945,7 +945,9 @@ async function checkAndRepair(itinerary: Record<string, any>, req: PlanningReque
 
   // Geoapify's search answers carry no opening hours; its place details do (item 16). Only with dates to check against.
   if (ctx.mapProvider === 'free' && req.startDate) await fillOpeningHours(itinerary, ctx);
-  const input = { pois: ctx.allPois(), windows: trip?.windows, startDate: req.startDate, budgetCap: req.budget?.max, hotel: req.logistics?.lodging?.coordinates };
+  // Hotel rule (follow-up B) only when the request carried logistics (the online form always does; the eval never).
+  const lodging = req.logistics ? (req.logistics.lodging?.name ? { name: req.logistics.lodging.name } : null) : undefined;
+  const input = { pois: ctx.allPois(), windows: trip?.windows, startDate: req.startDate, budgetCap: req.budget?.max, hotel: req.logistics?.lodging?.coordinates, lodging };
   const check = () => checkPlan(repackTimes(itinerary as any) as any, input);
   let issues: PlanIssue[] = check();
   opts.recorder?.validation({ check: 'plan', issues });
@@ -986,12 +988,18 @@ async function checkAndRepair(itinerary: Record<string, any>, req: PlanningReque
     for (const d of itinerary.days ?? []) {
       for (const s of d.slots ?? []) {
         const before = (s.places ?? []).length;
-        s.places = (s.places ?? []).filter((p: any) => poiFor(p, ctx.allPois()));
+        s.places = (s.places ?? []).filter((p: any) => poiFor(p, ctx.allPois()) || isGivenHotel(p, lodging));
         removed += before - s.places.length;
       }
     }
     issues = check();
     opts.recorder?.validation({ check: 'plan_after_repair', round, changesApplied: applied, unverifiedRemoved: removed, issues });
+  }
+  // Whatever the repair did, no hotel the traveller did not give stays in the plan (and so no hotel cost).
+  const hotelsRemoved = removeUngivenHotels(itinerary, lodging);
+  if (hotelsRemoved) {
+    opts.recorder?.validation({ check: 'hotel_not_given', removed: hotelsRemoved });
+    issues = check();
   }
   const timed = repackTimes(itinerary as any) as any;
   annotateHours(timed, ctx.allPois(), req.startDate);
@@ -1063,6 +1071,15 @@ async function regroundPlaces(
   }
   if (record.toolCalls.length) opts.stepTrace?.push(record);
   return itinerary;
+}
+
+/** `stayArea` (one sentence, follow-up B) only when the hotel is "not booked yet"; dropped otherwise. */
+export function keepStayArea(itinerary: Record<string, any>, req: Pick<PlanningRequest, 'logistics'>) {
+  if (!itinerary || typeof itinerary !== 'object') return;
+  const want = req.logistics?.lodgingStatus === 'not_booked' && !req.logistics.lodging?.name;
+  const text = typeof itinerary.stayArea === 'string' ? itinerary.stayArea.trim().slice(0, 200) : '';
+  if (want && text) itinerary.stayArea = text;
+  else delete itinerary.stayArea;
 }
 
 /**
@@ -1196,6 +1213,7 @@ export async function generateItinerary(req: PlanningRequest, opts: RunAgentOpti
     // Plan check inside the run (plan item 24): re-search, check the rules, one repair, re-check.
     if (ctxRef && opts.planCheck !== false) itinerary = await checkAndRepair(itinerary as Record<string, any>, req, opts, ctxRef);
     if (req.userCandidates?.length) markFromUser(itinerary, req.userCandidates);
+    keepStayArea(itinerary as Record<string, any>, req);
     if (ctxRef) groundRatings(itinerary, (ctxRef as ToolContext).allPois(), (ctxRef as ToolContext).mapProvider);
     rec?.final({ finalStep: marks.finalStep ?? null, itinerary });
     void rec?.finish('ok');

@@ -15,6 +15,9 @@
  *   over_budget    a day's per-person cost above the cap + 10 %
  *   repeated       the same place or chain again (branch in brackets ignored),
  *                  e.g. "方砖厂69号炸酱面" on all three days (seen in a real run)
+ *   hotel_not_given a hotel stop the traveller did not give: none when no hotel
+ *                  was filled in or "not booked yet"; only theirs when they gave one
+ *                  (rule on only when the request carried logistics, never in the eval)
  */
 import type { DayWindow, Itinerary, Place } from '../src/types';
 import { checkHours } from '../src/lib/openingHours';
@@ -27,7 +30,7 @@ export const MAX_TRAVEL_MINUTES = 60;
 export const FAR_FROM_HOTEL_M = 2_500;
 export const BUDGET_TOLERANCE = 0.1;
 
-export type PlanIssueKind = 'unverified' | 'closed' | 'outside_hours' | 'day_window' | 'far_from_hotel' | 'overpacked' | 'long_travel' | 'over_budget' | 'repeated';
+export type PlanIssueKind = 'unverified' | 'closed' | 'outside_hours' | 'day_window' | 'far_from_hotel' | 'overpacked' | 'long_travel' | 'over_budget' | 'repeated' | 'hotel_not_given';
 
 /** "方砖厂69号炸酱面(南锣鼓巷店)" and "方砖厂69号炸酱面（前门店）" are the same place for this rule. */
 export function baseName(name: string): string {
@@ -53,6 +56,33 @@ export interface PlanCheckInput {
   startDate?: string;
   budgetCap?: number;
   hotel?: { lat: number; lng: number };
+  /** The traveller's hotel: null = none given (no hotel stops allowed); undefined = rule off. */
+  lodging?: { name: string } | null;
+}
+
+/** A hotel stop that is not the traveller's own (every hotel stop when they gave none). */
+export function isUngivenHotel(place: Pick<Place, 'type' | 'name'>, lodging: { name: string } | null | undefined): boolean {
+  if (lodging === undefined || place.type !== 'hotel') return false;
+  return !lodging || !nameMatches(lodging.name, String(place.name ?? ''));
+}
+
+/** The traveller's own hotel, kept even when no search returned it. */
+export function isGivenHotel(place: Pick<Place, 'type' | 'name'>, lodging: { name: string } | null | undefined): boolean {
+  return !!lodging && place.type === 'hotel' && nameMatches(lodging.name, String(place.name ?? ''));
+}
+
+/** Code-side guarantee after the repair rounds: drops hotel stops the traveller did not give. Returns how many. */
+export function removeUngivenHotels(it: { days?: any[] }, lodging: { name: string } | null | undefined): number {
+  if (lodging === undefined) return 0;
+  let removed = 0;
+  for (const d of it.days ?? []) {
+    for (const s of d.slots ?? []) {
+      const before = (s.places ?? []).length;
+      s.places = (s.places ?? []).filter((p: Place) => !isUngivenHotel(p, lodging));
+      removed += before - s.places.length;
+    }
+  }
+  return removed;
 }
 
 /** Date of day N (YYYY-MM-DD) from the trip's start date. */
@@ -101,8 +131,19 @@ export function checkPlan(it: Itinerary, input: PlanCheckInput): PlanIssue[] {
         if (seenOn !== undefined) issues.push({ kind: 'repeated', day: n, place: p.name, detail: `Day ${n}, "${p.name}" repeats a place already planned on day ${seenOn}; replace it with a different one from the searched list.` });
         else firstSeen.set(base, n);
       }
+      if (isUngivenHotel(p, input.lodging)) {
+        issues.push({
+          kind: 'hotel_not_given',
+          day: n,
+          place: p.name,
+          detail: input.lodging ? `Day ${n}, "${p.name}" is not the traveller's hotel (${input.lodging.name}); remove it.` : `Day ${n}, "${p.name}": the traveller has not given a hotel, so the plan must contain no hotel; remove it.`,
+        });
+        return;
+      }
       const poi = poiFor(p, input.pois);
-      if (!poi && !p.unverified) {
+      if (isGivenHotel(p, input.lodging)) {
+        // their own hotel: no search needed
+      } else if (!poi && !p.unverified) {
         issues.push({ kind: 'unverified', day: n, place: p.name, detail: `Day ${n}, "${p.name}": no search returned this place; replace it with one from the searched list.` });
       } else if (p.unverified) {
         issues.push({ kind: 'unverified', day: n, place: p.name, detail: `Day ${n}, "${p.name}": not found even by a search for its name; replace it with one from the searched list.` });

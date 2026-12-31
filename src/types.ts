@@ -201,6 +201,8 @@ export interface Itinerary {
   userId?: string;
   title: string;
   summary?: string;
+  /** Hotel not booked yet: one sentence on which area to stay in (shown above the plan, never a stop). */
+  stayArea?: string;
   destination: string;
   startDate: string;
   endDate: string;

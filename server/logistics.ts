@@ -81,8 +81,10 @@ export function computeTripWindows(log: TripLogistics | undefined, totalDays: nu
   if (lastWindow.mode === 'none' && last > 1) lines.push(`Day ${last}: no time for stops before leaving; leave its slots empty.`);
   else lines.push(`Day ${last}: finish the last stop by ${fmtHM(lastWindow.end)}${Number.isFinite(checkOut) && checkOut < lastWindow.end ? `; check-out is ${fmtHM(checkOut)}, so mention storing the luggage at the hotel and keep the stops towards the hotel or the ${departure?.mode === 'train' ? 'station' : 'airport'}` : ''}.`);
 
-  if (log?.lodging) lines.push(`Hotel: ${log.lodging.name}${log.lodging.coordinates ? ` (${log.lodging.coordinates.lat.toFixed(5)},${log.lodging.coordinates.lng.toFixed(5)})` : ''}, check-in ${log.lodging.checkIn || '15:00'}, check-out ${log.lodging.checkOut || '12:00'}. Keep the stops reachable from it.`);
-  else if (log?.lodgingStatus === 'not_booked') lines.push('Hotel not booked yet: in the summary, suggest which area to stay in.');
+  if (log?.lodging) lines.push(`Hotel: ${log.lodging.name}${log.lodging.coordinates ? ` (${log.lodging.coordinates.lat.toFixed(5)},${log.lodging.coordinates.lng.toFixed(5)})` : ''}, check-in ${log.lodging.checkIn || '15:00'}, check-out ${log.lodging.checkOut || '12:00'}. Keep the stops reachable from it. This is the traveller's only hotel: never add another hotel to the plan.`);
+  else if (log?.lodgingStatus === 'not_booked') {
+    lines.push('Hotel not booked yet: put NO hotel in the plan (no stop of type "hotel", no hotel cost). Instead add a top-level field "stayArea": one short sentence suggesting which area to stay in and why.');
+  } else lines.push('No hotel was given: put NO hotel in the plan (no stop of type "hotel", no hotel cost).');
   const defaulted = !arrival && !departure;
   if (defaulted) lines.push('No flight or train times were given: day 1 starts at 10:00 and the last day ends at 18:00.');
   lines.push('All times are local time at the destination.');
