@@ -113,6 +113,8 @@ export default function ItineraryApp({ openTripId }: { openTripId?: string } = {
   const [changedPlaceIds, setChangedPlaceIds] = useState<string[]>([]);
   const [editBusy, setEditBusy] = useState(false);
   const [xhs, setXhs] = useState<XhsState | null>(null);
+  // Where the card sits in the conversation: after this many turns (it stays there as new turns come in).
+  const [xhsAfter, setXhsAfter] = useState(0);
   const itineraryRef = useRef<Itinerary | null>(null);
   // The generation / replan request in flight. Starting a new one aborts it:
   // the server then cancels that run (its pending tool calls are logged as
@@ -466,12 +468,21 @@ export default function ItineraryApp({ openTripId }: { openTripId?: string } = {
   const handleXhsFiles = (files: File[]) => {
     const current = itineraryRef.current;
     if (!current || files.length === 0) return;
+    setMessages(prev => {
+      const next = [...prev, newTurn('user', t('xhs.sentScreenshots', { count: files.length }))];
+      setXhsAfter(next.length);
+      return next;
+    });
     void readXhs('screenshot', () => readScreenshots(files, current.destination, current.mapProvider), files.length);
   };
   const handleXhsLink = (url: string) => {
     const current = itineraryRef.current;
     if (!current) return;
-    setMessages(prev => [...prev, newTurn('user', url)]);
+    setMessages(prev => {
+      const next = [...prev, newTurn('user', url)];
+      setXhsAfter(next.length);
+      return next;
+    });
     void readXhs('link', () => readLink(url, current.destination, current.mapProvider));
   };
 
@@ -496,7 +507,7 @@ export default function ItineraryApp({ openTripId }: { openTripId?: string } = {
       setActiveDay(dayNumber);
       say(t('photo.added', { name: candidate.name, day: dayNumber, period: t(`period.${period}`) }), 'done');
       // Take the added one off the list; the rest stay available.
-      setXhs(prev => (prev?.status === 'ready' ? { ...prev, result: { ...prev.result, verified: prev.result.verified.filter(c => c.key !== candidate.key) } } : prev));
+      setXhs(prev => (prev?.status === 'ready' ? { ...prev, result: { ...prev.result, verified: prev.result.verified.filter(c => c.key !== candidate.key) }, added: (prev.added ?? 0) + 1 } : prev));
     } finally {
       setEditBusy(false);
     }
@@ -702,6 +713,7 @@ export default function ItineraryApp({ openTripId }: { openTripId?: string } = {
           formOpen={formOpen}
           onToggleForm={() => setFormOpen(v => !v)}
           messages={messages}
+          xhsAfter={xhsAfter}
           onSendMessage={handleSendMessage}
           editBusy={editBusy}
           xhs={xhs}

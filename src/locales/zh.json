@@ -510,7 +510,10 @@
       "login": "小红书要登录才能看这篇笔记，请改发截图。",
       "notXhs": "这段文字里没有小红书链接。"
     },
-    "titleOnly": "小红书要登录才能看这篇笔记，所以只根据分享标题找了地点。想要完整内容请发截图。"
+    "titleOnly": "小红书要登录才能看这篇笔记，所以只根据分享标题找了地点。想要完整内容请发截图。",
+    "allAdded": "都已加入行程。",
+    "sentScreenshots_one": "发了 {count} 张截图",
+    "sentScreenshots_other": "发了 {count} 张截图"
   },
   "account": {
     "signIn": "登录",

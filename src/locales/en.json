@@ -510,7 +510,10 @@
       "login": "Xiaohongshu needs a login to show this note. Send screenshots of it instead.",
       "notXhs": "No Xiaohongshu link found in that text."
     },
-    "titleOnly": "Xiaohongshu needs a login to show this note, so only its share title was used. For the full note, send screenshots."
+    "titleOnly": "Xiaohongshu needs a login to show this note, so only its share title was used. For the full note, send screenshots.",
+    "allAdded": "All added to the trip.",
+    "sentScreenshots_one": "Sent {count} screenshot",
+    "sentScreenshots_other": "Sent {count} screenshots"
   },
   "account": {
     "signIn": "Sign in",

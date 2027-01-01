@@ -34,7 +34,7 @@ export interface XhsResult {
 
 export type XhsState =
   | { status: 'reading'; source: 'screenshot' | 'link'; count?: number }
-  | { status: 'ready'; source: 'screenshot' | 'link'; result: XhsResult }
+  | { status: 'ready'; source: 'screenshot' | 'link'; result: XhsResult; added?: number }
   | { status: 'failed'; source: 'screenshot' | 'link'; error: string };
 
 /** A Xiaohongshu link in a message (xhslink.com or xiaohongshu.com), or null. */

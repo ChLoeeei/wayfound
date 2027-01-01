@@ -98,4 +98,14 @@ describe('ConversationPane edits', () => {
     renderPane({ onSendMessage: () => {}, onXhsFiles: () => {}, xhs: { status: 'reading', source: 'screenshot', count: 3 } });
     expect(screen.getByTestId('xhs-reading')).toBeInTheDocument();
   });
+
+  it('keeps the card where it was opened; later turns come below it', () => {
+    const messages = [newTurn('user', 'Sent 1 screenshot'), newTurn('assistant', 'Added it', 'done'), newTurn('user', '我想去图书馆')];
+    const empty = { verified: [], unverified: [], injectionRemoved: 0 };
+    renderPane({ onSendMessage: () => {}, onXhsFiles: () => {}, messages, xhsAfter: 1, xhs: { status: 'ready', source: 'screenshot', result: empty, added: 1 } });
+    const items = [...screen.getByTestId('edit-messages').children].map(li => li.textContent ?? '');
+    expect(items[0]).toBe('Sent 1 screenshot');
+    expect(items[1]).toContain('All added to the trip.');
+    expect(items[3]).toBe('我想去图书馆');
+  });
 });

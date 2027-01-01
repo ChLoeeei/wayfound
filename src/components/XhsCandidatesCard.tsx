@@ -60,7 +60,7 @@ export default function XhsCandidatesCard({ state, mode, selected, onToggle, ava
       )}
       {state.status === 'ready' && state.result.verified.length === 0 && state.result.unverified.length === 0 && (
         <p className="m-0 text-[13px] text-text-muted" data-testid="xhs-none">
-          {t('xhs.none')}
+          {state.added ? t('xhs.allAdded') : t('xhs.none')}
         </p>
       )}
 

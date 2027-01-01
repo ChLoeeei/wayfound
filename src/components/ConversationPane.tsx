@@ -31,6 +31,8 @@ interface ConversationPaneProps {
   editBusy?: boolean;
   /** Screenshots from any app (camera button, up to 9) and links pasted in the box (plan Sprint 5). */
   xhs?: XhsState | null;
+  /** The card follows this many turns (the turn that opened it), so later turns come below it. */
+  xhsAfter?: number;
   onXhsFiles?: (files: File[]) => void;
   onXhsLink?: (url: string) => void;
   onXhsAdd?: (candidate: XhsCandidate, dayNumber: number, period: SlotPeriod) => void;
@@ -68,6 +70,7 @@ export default function ConversationPane({
   onSendMessage,
   editBusy = false,
   xhs,
+  xhsAfter,
   onXhsFiles,
   onXhsLink,
   onXhsAdd,
@@ -83,6 +86,12 @@ export default function ConversationPane({
     const el = scrollRef.current;
     if (el && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
   }, [messages.length, editBusy, stage, xhs?.status]);
+  const cardAt = xhs ? Math.min(xhsAfter ?? messages.length, messages.length) : messages.length;
+  const turn = (m: ChatTurn) => (
+    <li key={m.id} className={m.role === 'user' ? USER_BUBBLE : BUBBLE_BY_KIND[m.kind ?? 'status']} data-testid={`turn-${m.role}`} data-kind={m.kind}>
+      {m.text}
+    </li>
+  );
   const canPhoto = !!itinerary && stage === 'ready' && !!onXhsFiles;
   const generating = stage === 'generating' || (stage === 'clarifying' && clarifyQuestions.length === 0);
   const showForm = !input || formOpen;
@@ -169,26 +178,24 @@ export default function ConversationPane({
         </div>
       )}
 
-      {messages.length > 0 && (
+      {(messages.length > 0 || (xhs && itinerary)) && (
         <ol className="m-0 p-0 list-none flex flex-col gap-2" data-testid="edit-messages">
-          {messages.map(m => (
-            <li key={m.id} className={m.role === 'user' ? USER_BUBBLE : BUBBLE_BY_KIND[m.kind ?? 'status']} data-testid={`turn-${m.role}`} data-kind={m.kind}>
-              {m.text}
+          {messages.slice(0, cardAt).map(turn)}
+          {xhs && itinerary && (
+            <li className="list-none">
+              <XhsCandidatesCard
+                state={xhs}
+                mode="add"
+                availableDays={itinerary.days.map(d => d.dayNumber)}
+                defaultDay={activeDay ?? itinerary.days[0]?.dayNumber ?? 1}
+                onAdd={(c, d, p) => onXhsAdd?.(c, d, p)}
+                onDismiss={() => onXhsDismiss?.()}
+                busy={editBusy}
+              />
             </li>
-          ))}
+          )}
+          {messages.slice(cardAt).map(turn)}
         </ol>
-      )}
-
-      {xhs && itinerary && (
-        <XhsCandidatesCard
-          state={xhs}
-          mode="add"
-          availableDays={itinerary.days.map(d => d.dayNumber)}
-          defaultDay={activeDay ?? itinerary.days[0]?.dayNumber ?? 1}
-          onAdd={(c, d, p) => onXhsAdd?.(c, d, p)}
-          onDismiss={() => onXhsDismiss?.()}
-          busy={editBusy}
-        />
       )}
 
       {editBusy && (
